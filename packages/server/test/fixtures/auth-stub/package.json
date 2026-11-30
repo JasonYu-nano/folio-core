@@ -1,0 +1,14 @@
+﻿{
+  "name": "folio-auth-stub",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "main": "index.js",
+  "folio": {
+    "kind": "identity",
+    "id": "stub",
+    "displayName": "Stub",
+    "pluginApi": "1",
+    "capabilities": ["identity"]
+  }
+}

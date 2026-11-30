@@ -1,0 +1,12 @@
+﻿node_modules/
+dist/
+*.tsbuildinfo
+*.tgz
+
+# 本地部署产物不进公开仓库
+folio.yaml
+data/
+secrets/
+*.key
+*.db
+*.db-*

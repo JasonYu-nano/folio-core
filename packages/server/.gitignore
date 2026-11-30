@@ -1,0 +1,9 @@
+﻿node_modules/
+dist/
+*.tsbuildinfo
+*.tgz
+data/
+folio.yaml
+*.db
+*.db-*
+*.key

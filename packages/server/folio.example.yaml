@@ -1,0 +1,106 @@
+﻿# Folio 服务配置示例：复制为 folio.yaml 后按需修改。相对路径都以本文件所在目录为基准。
+#
+# 一个文件，按作用域分发：
+#   顶层            内核——监听地址、TLS、MCP、令牌/会话、附件、allowedHosts/Origins
+#   auth.providers  身份插件，每个 id 一段；插件 open() 只收到自己那段的 config
+#   plugins         功能插件，每个 id 一段；同样只看得到自己的 config
+#   storage         存储插件，plugin 是包名，其余键原样交给它
+# 插件之间互相看不见配置，也拿不到内核的配置：每个插件只拿到自己那一段。
+host: 127.0.0.1
+port: 7480
+
+# 对外访问地址。启用任何第三方登录时必填，OAuth 回调地址按它拼成 {publicUrl}/api/v1/auth/{provider}/callback
+# publicUrl: https://folio.example.com
+
+# 监听 0.0.0.0 时必须列出合法的 Host，否则服务拒绝启动（防 DNS rebinding）
+allowedHosts: []
+# 允许携带 Cookie 跨域调用 API 的前端来源；同源部署留空即可
+allowedOrigins: []
+
+# 内置 HTTPS；也可以交给反向代理或隧道，再把 publicUrl 设为 https 地址
+# tls:
+#   certFile: ./data/tls/cert.pem
+#   keyFile: ./data/tls/key.pem
+
+# 首次启动时创建的用户名
+owner: owner
+
+auth:
+  tokensFile: ./data/tokens.json
+  tokenTtlDays: 90
+  sessionTtlDays: 30
+  # closed：第三方身份必须先绑定到已有用户（folio link <provider>）才能登录
+  # open：任何能通过该提供方登录的人都会自动建号，只在你信任该提供方的用户群时打开
+  registration: closed
+  providers:
+    # 本地开发登录：不连任何第三方，点一下就以 subject 身份登录，内核的 state/PKCE/会话照常执行。
+    # 只在纯本机部署时能启用（host、publicUrl、allowedHosts、allowedOrigins 全是 localhost），否则服务拒绝启动。
+    # registration 为 closed 时，先运行 folio link dev 把它绑到已有用户。
+    # 想在浏览器外跳过登录，用 folio session create 直接签一个会话 Cookie。
+    dev:
+      package: '@folio-ledger/auth-dev'
+      enabled: false
+      config:
+        subject: alice
+        name: Alice
+    google:
+      package: '@folio-ledger/auth-google'
+      enabled: false
+      config:
+        clientId: 1234567890-abc.apps.googleusercontent.com
+        clientSecret: { file: ./data/google-client-secret.txt }
+        # 只接受这些 Google Workspace 域的账号；留空则不限
+        # hostedDomains: [example.com]
+    wechat:
+      package: '@folio-ledger/auth-wechat'
+      enabled: false
+      config:
+        # website：开放平台网站应用扫码登录；official：公众号网页授权（在微信内打开）
+        mode: website
+        appId: wx0000000000000000
+        appSecret: { env: FOLIO_WECHAT_APP_SECRET }
+    apple:
+      package: '@folio-ledger/auth-apple'
+      enabled: false
+      config:
+        # Services ID（如 com.example.folio.web），不是 App 的 Bundle ID
+        clientId: com.example.folio.web
+        teamId: ABCDE12345
+        keyId: FGHIJ67890
+        # 开发者后台下载的 .p8 私钥
+        privateKey: { file: ./data/apple-auth-key.p8 }
+        # 要 name/email 时 Apple 以跨站 POST 回调，必须 HTTPS（tls 或 https 的 publicUrl），否则服务拒绝启动
+        scopes: [name, email]
+
+storage:
+  plugin: '@folio-ledger/storage-sqlite'
+  path: ./data/folio.db
+  encryption:
+    enabled: false
+    # keyFile: ./data/folio.key
+
+# 功能插件：键必须等于插件清单里的 id。装上不等于启用，只看 enabled；改完重启 folio serve 才生效。
+# 启用时按 dependsOn 排序加载并执行它的迁移；依赖没启用、成环、迁移失败，服务都拒绝启动。
+# 停用只是不再加载，它的表和数据都保留，再启用时原样回来。也可以用 folio plugin enable/disable <id> 改这里。
+# 插件的 HTTP 接口挂在 /api/v1/ext/<id>/...，MCP 工具名为 <id>__<操作名>，已加载的清单见 GET /api/v1/plugins
+plugins: {}
+#  # 汇率换算：内核的 get_overview 只给各币种的精确合计，从不跨币种相加。
+#  # 装上这个插件后，fx__overview 会用欧洲央行的每日参考汇率折算成一个总数。
+#  # 注意那是日频参考汇率，不是实时报价；欧洲央行不发布的币种（例如 TWD）会单列为无法换算。
+#  fx:
+#    package: '@folio-ledger/plugin-fx'
+#    enabled: true
+#    config:
+#      staleAfterDays: 4
+#  budgets:
+#    package: '@someone/folio-plugin-budgets'
+#    enabled: true
+#    config:
+#      currency: CNY
+
+# MCP 与 HTTP API 共用同一套工具、鉴权和权限，只接受 Bearer Token（不接受浏览器 Cookie）。
+# 给 Agent 用只读 Token 最稳妥：folio token create agent --read-only，它连写工具都看不到。
+# 桌面 Agent 也可以拉起 stdio：命令 folio mcp，环境变量 FOLIO_TOKEN；服务在远端时用 folio mcp --url https://host/mcp
+mcp:
+  enabled: true
+  path: /mcp

@@ -1,0 +1,15 @@
+﻿{
+  "name": "folio-core",
+  "version": "0.0.0",
+  "private": true,
+  "engines": {
+    "node": ">=22"
+  },
+  "workspaces": [
+    "packages/*"
+  ],
+  "scripts": {
+    "build": "npm run build -w @folio-ledger/spec && npm run build -w @folio-ledger/plugin-sdk && npm run build -w @folio-ledger/server",
+    "test": "npm test --workspace @folio-ledger/server --if-present"
+  }
+}
