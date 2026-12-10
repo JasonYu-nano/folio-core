@@ -10,7 +10,6 @@ export interface Account {
   ownerType: 'user' | 'group'
   ownerId: string
   name: string
-  category: string | null
   currency: string
   archived: number
   version: number
@@ -24,7 +23,6 @@ const toAccount = (row: Row): Account => ({
   ownerType: row.owner_type as 'user' | 'group',
   ownerId: row.owner_id as string,
   name: row.name as string,
-  category: (row.category as string | null) ?? null,
   currency: row.currency as string,
   archived: row.archived as number,
   version: row.version as number,
@@ -108,7 +106,7 @@ export async function loadAccount(
 
 export async function createAccount(
   session: StorageSession, principal: Principal,
-  input: { name: string; currency: string; category?: string; groupId?: string },
+  input: { name: string; currency: string; groupId?: string; createdAt?: string },
 ): Promise<Account> {
   let ownerType: 'user' | 'group' = 'user'
   let ownerId = principal.userId
@@ -126,21 +124,16 @@ export async function createAccount(
     ownerType = 'group'
     ownerId = input.groupId
   }
-  const stamp = new Date().toISOString()
+  const stamp = input.createdAt === undefined ? new Date().toISOString() : new Date(input.createdAt).toISOString()
   const account: Account = {
     id: uuid(), ownerType, ownerId, name: input.name,
-    category: input.category ?? null, currency: input.currency,
+    currency: input.currency,
     archived: 0, version: 1, createdAt: stamp, updatedAt: stamp, deletedAt: null,
   }
   await session.insert(tables.accounts, {
     id: account.id, owner_type: ownerType, owner_id: ownerId, name: account.name,
-    category: account.category, currency: account.currency, archived: 0, version: 1,
+    currency: account.currency, archived: 0, version: 1,
     created_at: stamp, updated_at: stamp, deleted_at: null,
-  })
-  // 每账户至少一条资金，让「这张卡有多少钱」只需要填一个数
-  await session.insert(tables.assets, {
-    id: uuid(), account_id: account.id, name: account.name, code: null,
-    category: null, currency: account.currency, created_at: stamp, deleted_at: null,
   })
   return account
 }
@@ -156,7 +149,7 @@ export async function getAccount(
 export function toAccountRecord(account: Account & { access?: Access }) {
   return {
     id: account.id, ownerType: account.ownerType, ownerId: account.ownerId,
-    name: account.name, category: account.category, currency: account.currency,
+    name: account.name, currency: account.currency,
     archived: account.archived === 1, deleted: account.deletedAt !== null, version: account.version,
     createdAt: account.createdAt, updatedAt: account.updatedAt,
     access: account.access ?? ('manage' as Access),
@@ -219,12 +212,11 @@ export async function restoreAccount(
 
 export async function updateAccount(
   session: StorageSession, principal: Principal, accountId: string,
-  changes: { name?: string; category?: string | null },
+  changes: { name?: string },
 ): Promise<Account> {
   const { account } = await loadAccount(session, principal, accountId, 'manage')
   const changesRow: Row = {}
   if (changes.name !== undefined) changesRow.name = changes.name
-  if (changes.category !== undefined) changesRow.category = changes.category
   const updatedAt = new Date().toISOString()
   await session.update(tables.accounts, { id: account.id, version: account.version }, {
     ...changesRow, version: account.version + 1, updated_at: updatedAt,

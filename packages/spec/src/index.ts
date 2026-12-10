@@ -65,7 +65,8 @@ export const date = z.iso.date()
 // 查询串里布尔值只能是字符串；HTTP 与 MCP/JSON 两种来源都要接住
 const flag = z.union([z.boolean(), z.enum(['true', 'false']).transform((value) => value === 'true')])
 const label = z.string().trim().min(1).max(128)
-const category = z.string().trim().min(1).max(64)
+export const assetCategory = z.enum(['liquid', 'investment', 'fixed', 'liability'])
+export type AssetCategory = z.infer<typeof assetCategory>
 const code = z.string().trim().min(1).max(32)
 const page = {
   limit: z.number().int().min(1).max(500).optional(),
@@ -84,18 +85,18 @@ export const ownerType = z.enum(['user', 'group'])
 
 export const accountRecord = z.strictObject({
   id, ownerType, ownerId: id, name: label,
-  category: category.nullable(), currency: currencyCode,
+  currency: currencyCode,
   archived: z.boolean(), deleted: z.boolean(), version: z.number().int().min(1),
   createdAt: timestamp, updatedAt: timestamp,
   access,
 })
 export const assetRecord = z.strictObject({
   id, accountId: id, name: label, code: code.nullable(),
-  category: category.nullable(), currency: currencyCode, createdAt: timestamp,
+  category: assetCategory, currency: currencyCode, createdAt: timestamp,
 })
 export const valuationRecord = z.strictObject({
   assetId: id, date, amountMinor: minor,
-  source, recordedAt: timestamp,
+  source, recordedAt: timestamp, effectiveAt: timestamp.nullable(),
 })
 export const valueRecord = z.strictObject({
   assetId: id, currency: currencyCode, date, amountMinor: minor, source,
@@ -117,7 +118,7 @@ export const inviteRecord = z.strictObject({ code: inviteCode, groupId: id, expi
 
 // 总览里的单条资金。valued：有不晚于 through 的估值；unvalued：没有；restricted：只有 balance:read 却要看过去的值
 export const overviewAssetRecord = z.strictObject({
-  id, name: label, code: code.nullable(), category: category.nullable(), currency: currencyCode,
+  id, name: label, code: code.nullable(), category: assetCategory, currency: currencyCode,
   status: z.enum(['valued', 'unvalued', 'restricted']),
   amountMinor: minor.nullable(), date: date.nullable(), source: source.nullable(),
 })
@@ -129,7 +130,7 @@ export const overviewRecord = z.strictObject({
     currency: currencyCode, minorUnits: z.number().int().min(0), amountMinor: z.string().regex(/^-?\d+$/), assets: z.number().int(),
   })),
   accounts: z.array(z.strictObject({
-    id, name: label, category: category.nullable(), ownerType, ownerId: id, archived: z.boolean(), access,
+    id, name: label, ownerType, ownerId: id, archived: z.boolean(), access,
     assets: z.array(overviewAssetRecord),
   })),
   unvalued: z.number().int().min(0),
@@ -147,7 +148,10 @@ function operation<I extends z.ZodObject, O extends z.ZodType>(
   return { method, path, access, input, output }
 }
 
-const valuationIn = { assetId: id, date, amountMinor: minor, source: z.enum(['manual', 'plugin']).default('manual') }
+const valuationIn = {
+  assetId: id, date, amountMinor: minor, source: z.enum(['manual', 'plugin']).default('manual'),
+  recordedAt: timestamp.optional(), effectiveAt: timestamp.nullable().optional(),
+}
 
 export const operations = {
   get_overview: operation('GET', '/overview', 'balance:read',
@@ -158,11 +162,11 @@ export const operations = {
   list_accounts: operation('GET', '/accounts', 'balance:read',
     z.strictObject({ ...page, deleted: flag.optional() }), list(accountRecord)),
   create_account: operation('POST', '/accounts', 'manage',
-    z.strictObject({ name: label, currency, category: category.optional(), groupId: id.optional() }),
+    z.strictObject({ name: label, currency, groupId: id.optional(), createdAt: timestamp.optional() }),
     accountRecord),
   get_account: operation('GET', '/accounts/{accountId}', 'balance:read', z.strictObject(account), accountRecord),
   update_account: operation('PATCH', '/accounts/{accountId}', 'manage',
-    z.strictObject({ ...account, name: label.optional(), category: category.nullable().optional() }), accountRecord),
+    z.strictObject({ ...account, name: label.optional() }), accountRecord),
   archive_account: operation('POST', '/accounts/{accountId}/archive', 'manage', z.strictObject(account), accountRecord),
   unarchive_account: operation('POST', '/accounts/{accountId}/unarchive', 'manage', z.strictObject(account), accountRecord),
   delete_account: operation('DELETE', '/accounts/{accountId}', 'manage', z.strictObject(account), resultId),
@@ -170,10 +174,10 @@ export const operations = {
 
   list_assets: operation('GET', '/accounts/{accountId}/assets', 'balance:read', z.strictObject({ ...account, ...page }), list(assetRecord)),
   create_asset: operation('POST', '/accounts/{accountId}/assets', 'manage',
-    z.strictObject({ ...account, name: label, currency: currency.optional(), code: code.optional(), category: category.optional() }), assetRecord),
+    z.strictObject({ ...account, name: label, currency: currency.optional(), code: code.optional(), category: assetCategory, createdAt: timestamp.optional() }), assetRecord),
   get_asset: operation('GET', '/accounts/{accountId}/assets/{assetId}', 'balance:read', z.strictObject(asset), assetRecord),
   update_asset: operation('PATCH', '/accounts/{accountId}/assets/{assetId}', 'manage',
-    z.strictObject({ ...asset, name: label.optional(), code: code.nullable().optional(), category: category.nullable().optional() }), assetRecord),
+    z.strictObject({ ...asset, name: label.optional(), currency: currency.optional(), code: code.nullable().optional(), category: assetCategory.optional() }), assetRecord),
   delete_asset: operation('DELETE', '/accounts/{accountId}/assets/{assetId}', 'manage', z.strictObject(asset), resultId),
 
   get_value: operation('GET', '/accounts/{accountId}/assets/{assetId}/value', 'balance:read',
@@ -182,7 +186,7 @@ export const operations = {
     z.strictObject({ ...asset, from: date.optional(), through: date.optional(), ...page }), list(valuationRecord)),
   // 同资产同日只保留一条，重复写即覆盖；插件写不得覆盖 manual
   put_valuation: operation('PUT', '/accounts/{accountId}/assets/{assetId}/valuations/{date}', 'write',
-    z.strictObject({ ...asset, date, amountMinor: minor, source: z.enum(['manual', 'plugin']).default('manual') }), valuationRecord),
+    z.strictObject({ accountId: id, ...valuationIn }), valuationRecord),
   // 转账等需要同时改多个资金时用它，一个事务内提交
   write_valuations: operation('POST', '/valuations', 'write',
     z.strictObject({ items: z.array(z.strictObject(valuationIn)).min(1).max(100) }), list(valuationRecord)),
@@ -218,21 +222,21 @@ export const descriptions: Record<Operation, string> = {
   get_overview: 'Net worth in one call: every asset\'s latest value and a total per currency. Defaults to the caller\'s own accounts; pass groupId for a group\'s shared and public accounts. Totals are never converted across currencies (minorUnits tells how many decimal places amountMinor has). Liabilities are negative values. Archived accounts are left out unless includeArchived is true; `through` looks at a past date.',
   search_assets: 'Find assets by name or ticker code across all accounts the caller can see.',
   list_accounts: 'List accounts the caller can see: their own, group accounts they administer, and accounts shared with their groups. deleted=true lists soft-deleted accounts the caller can restore.',
-  create_account: 'Create an account. A default asset with the same name and currency is created with it. Pass groupId to create a public account owned by a group (group admins only). currency must be an ISO 4217 code.',
+  create_account: 'Create an account. The account starts empty; assets are created separately with their own required category. createdAt may be supplied for imports. Pass groupId to create a public account owned by a group (group admins only). currency must be an ISO 4217 code.',
   get_account: 'Get one account, including the caller\'s effective access level on it.',
-  update_account: 'Rename an account or change its category. Requires manage access.',
+  update_account: 'Rename an account. Requires manage access.',
   archive_account: 'Archive an account. Its history stays readable. Requires manage access.',
   unarchive_account: 'Undo archive_account.',
   delete_account: 'Soft-delete an account so it is no longer visible. It can be restored with restore_account.',
   restore_account: 'Restore a soft-deleted account. Only its owner can, and accounts of a dissolved group cannot be restored.',
   list_assets: 'List the assets (holdings, balances) inside an account.',
-  create_asset: 'Add an asset to an account, e.g. a stock with its ticker code. Currency defaults to the account currency.',
+  create_asset: 'Add an asset to an account, e.g. a stock with its ticker code. Category is required: liquid, investment, fixed or liability. Currency defaults to the account currency. createdAt may be supplied for imports.',
   get_asset: 'Get one asset.',
-  update_asset: 'Rename an asset or change its code or category.',
-  delete_asset: 'Soft-delete an asset. An account must keep at least one asset.',
+  update_asset: 'Update an asset\'s name, code, category, or currency. Changing currency reinterprets all valuations in the new currency and preserves their integer minor-unit amounts.',
+  delete_asset: 'Soft-delete an asset. The account may be left empty.',
   get_value: 'Get an asset\'s value: the latest valuation on or before `through` (default: latest). Looking at a date before the latest valuation needs history access. Amounts are integer minor units as strings, e.g. "12345" CNY = 123.45 yuan.',
   list_valuations: 'List an asset\'s valuation history, optionally between `from` and `through` dates. Requires history access.',
-  put_valuation: 'Record what an asset was worth on a date. A second valuation for the same asset and date replaces the first. amountMinor is an integer string in minor units.',
+  put_valuation: 'Record what an asset was worth on a date. A second valuation for the same asset and date replaces the first. amountMinor is an integer string in minor units. Imports may supply recordedAt (record creation time) and effectiveAt (original valuation timestamp); date controls the valuation day.',
   write_valuations: 'Record several valuations atomically, e.g. both sides of a transfer between two assets. All succeed or none do.',
   delete_valuation: 'Delete the valuation recorded for an asset on a date.',
   list_groups: 'List groups the caller belongs to and their role in each.',

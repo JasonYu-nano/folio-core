@@ -30,7 +30,7 @@ async function setup() {
   // 建账户并写一条估值，返回 { accountId, assetId }
   const holding = async (name, currency, amountMinor, principal = me, date = '2026-11-01', extra = {}) => {
     const account = await call('create_account', { name, currency, ...extra }, principal)
-    const assetId = (await call('list_assets', { accountId: account.id }, principal)).items[0].id
+    const assetId = (await call('create_asset', { accountId: account.id, name, category: 'liquid' }, principal)).id
     if (amountMinor !== null) {
       await call('put_valuation', { accountId: account.id, assetId, date, amountMinor }, principal)
     }
@@ -60,7 +60,7 @@ test('总览：按币种分别合计，负债为负数，没估值的单独计�
     const archived = await ctx.holding('旧卡', 'CNY', '999')
     await ctx.call('archive_account', { accountId: archived.accountId })
     // 同一账户里加一只股票
-    const stock = await ctx.call('create_asset', { accountId: card.accountId, name: '贵州茅台', code: '600519', currency: 'CNY' })
+    const stock = await ctx.call('create_asset', { category: 'investment', accountId: card.accountId, name: '贵州茅台', code: '600519', currency: 'CNY' })
     await ctx.call('put_valuation', { accountId: card.accountId, assetId: stock.id, date: '2026-11-20', amountMinor: '9007199254740993' })
 
     const overview = await ctx.call('get_overview', {})
@@ -259,10 +259,10 @@ test('搜索资金：名称或代码，忽略 ASCII 大小写，只在看得到�
   const ctx = await setup()
   try {
     const card = await ctx.holding('券商账户', 'CNY', null)
-    await ctx.call('create_asset', { accountId: card.accountId, name: '贵州茅台', code: '600519' })
-    await ctx.call('create_asset', { accountId: card.accountId, name: 'Apple Inc.', code: 'AAPL', currency: 'USD' })
+    await ctx.call('create_asset', { category: 'investment', accountId: card.accountId, name: '贵州茅台', code: '600519' })
+    await ctx.call('create_asset', { category: 'investment', accountId: card.accountId, name: 'Apple Inc.', code: 'AAPL', currency: 'USD' })
     const theirs = await ctx.holding('配偶券商', 'CNY', null, ctx.spouse)
-    await ctx.call('create_asset', { accountId: theirs.accountId, name: '茅台（配偶）', code: '600519' }, ctx.spouse)
+    await ctx.call('create_asset', { category: 'investment', accountId: theirs.accountId, name: '茅台（配偶）', code: '600519' }, ctx.spouse)
 
     assert.deepEqual((await ctx.call('search_assets', { q: '茅台' })).items.map((item) => [item.name, item.accountName]), [['贵州茅台', '券商账户']])
     assert.deepEqual((await ctx.call('search_assets', { q: 'aapl' })).items.map((item) => item.currency), ['USD'])

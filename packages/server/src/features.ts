@@ -333,7 +333,24 @@ export class FeatureHost {
           active = false
         }
       }
-      const result = await definition.handler({ principal, input: Object.freeze({ ...input }), transaction })
+      const readDependency = async (tool: string, args: Record<string, unknown>): Promise<unknown> => {
+        const target = this.byName(tool)
+        if (!target || !feature.manifest.dependsOn?.includes(target.feature.id) || target.definition.method !== 'GET') {
+          throw forbidden('Only read operations of declared dependencies can be called')
+        }
+        if (active) {
+          throw new Error('Call plugin dependencies outside a transaction')
+        }
+
+        active = true
+        try {
+          return await this.call(target, args, principal)
+        } finally {
+          active = false
+        }
+      }
+
+      const result = await definition.handler({ principal, input: Object.freeze({ ...input }), transaction, readDependency })
       if (operation.validateOutput && !operation.validateOutput(result)) {
         throw new Error('Plugin ' + feature.id + ' returned output that does not match its outputSchema: ' + explain(operation.validateOutput))
       }

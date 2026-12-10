@@ -13,6 +13,7 @@ export interface Valuation {
   amountMinor: string
   source: 'manual' | 'plugin'
   recordedAt: string
+  effectiveAt: string | null
 }
 
 export interface Value {
@@ -29,6 +30,8 @@ export interface ValuationInput {
   date: string
   amountMinor: string
   source?: 'manual' | 'plugin'
+  recordedAt?: string
+  effectiveAt?: string | null
 }
 
 // 批量接口只带 assetId，账户从资金反查，避免调用方自己填错归属
@@ -46,23 +49,27 @@ async function upsert(
 ): Promise<Valuation> {
   const source = input.source ?? 'manual'
   const existing = await selectOne(session, tables.valuations, { asset_id: input.assetId, date: input.date })
+  const recordedAt = input.recordedAt === undefined ? new Date().toISOString() : new Date(input.recordedAt).toISOString()
+  let effectiveAt = (existing?.effective_at as string | null) ?? null
+  if (input.effectiveAt !== undefined) {
+    effectiveAt = input.effectiveAt === null ? null : new Date(input.effectiveAt).toISOString()
+  }
+
   if (existing) {
     // 插件定时更新的价格不得覆盖人工录入
     if (existing.source === 'manual' && source === 'plugin') {
       throw conflict('A manual valuation already exists for this date')
     }
-    const recordedAt = new Date().toISOString()
     await session.update(tables.valuations, { id: existing.id as string }, {
-      amount_minor: input.amountMinor, source, recorded_at: recordedAt,
+      amount_minor: input.amountMinor, source, recorded_at: recordedAt, effective_at: effectiveAt,
     })
-    return { assetId: input.assetId, date: input.date, amountMinor: input.amountMinor, source, recordedAt }
+    return { assetId: input.assetId, date: input.date, amountMinor: input.amountMinor, source, recordedAt, effectiveAt }
   }
-  const recordedAt = new Date().toISOString()
   await session.insert(tables.valuations, {
     id: uuid(), asset_id: input.assetId, date: input.date,
-    amount_minor: input.amountMinor, source, recorded_at: recordedAt,
+    amount_minor: input.amountMinor, source, recorded_at: recordedAt, effective_at: effectiveAt,
   })
-  return { assetId: input.assetId, date: input.date, amountMinor: input.amountMinor, source, recordedAt }
+  return { assetId: input.assetId, date: input.date, amountMinor: input.amountMinor, source, recordedAt, effectiveAt }
 }
 
 export async function putValuation(
@@ -116,7 +123,7 @@ export async function listValuations(
   return rows.map((row) => ({
     assetId: row.asset_id as string, date: row.date as string,
     amountMinor: row.amount_minor as string, source: row.source as 'manual' | 'plugin',
-    recordedAt: row.recorded_at as string,
+    recordedAt: row.recorded_at as string, effectiveAt: (row.effective_at as string | null) ?? null,
   }))
 }
 

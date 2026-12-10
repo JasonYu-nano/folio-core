@@ -161,12 +161,6 @@
                             "minLength": 1,
                             "maxLength": 128
                           },
-                          "category": {
-                            "nullable": true,
-                            "type": "string",
-                            "minLength": 1,
-                            "maxLength": 64
-                          },
                           "ownerType": {
                             "type": "string",
                             "enum": [
@@ -213,10 +207,13 @@
                                   "maxLength": 32
                                 },
                                 "category": {
-                                  "nullable": true,
                                   "type": "string",
-                                  "minLength": 1,
-                                  "maxLength": 64
+                                  "enum": [
+                                    "liquid",
+                                    "investment",
+                                    "fixed",
+                                    "liability"
+                                  ]
                                 },
                                 "currency": {
                                   "type": "string",
@@ -268,7 +265,6 @@
                         "required": [
                           "id",
                           "name",
-                          "category",
                           "ownerType",
                           "ownerId",
                           "archived",
@@ -385,10 +381,13 @@
                             "maxLength": 32
                           },
                           "category": {
-                            "nullable": true,
                             "type": "string",
-                            "minLength": 1,
-                            "maxLength": 64
+                            "enum": [
+                              "liquid",
+                              "investment",
+                              "fixed",
+                              "liability"
+                            ]
                           },
                           "currency": {
                             "type": "string",
@@ -529,12 +528,6 @@
                             "minLength": 1,
                             "maxLength": 128
                           },
-                          "category": {
-                            "nullable": true,
-                            "type": "string",
-                            "minLength": 1,
-                            "maxLength": 64
-                          },
                           "currency": {
                             "type": "string",
                             "pattern": "^[A-Z]{3}$"
@@ -575,7 +568,6 @@
                           "ownerType",
                           "ownerId",
                           "name",
-                          "category",
                           "currency",
                           "archived",
                           "deleted",
@@ -610,7 +602,7 @@
       },
       "post": {
         "operationId": "create_account",
-        "summary": "Create an account. A default asset with the same name and currency is created with it. Pass groupId to create a public account owned by a group (group admins only). currency must be an ISO 4217 code.",
+        "summary": "Create an account. The account starts empty; assets are created separately with their own required category. createdAt may be supplied for imports. Pass groupId to create a public account owned by a group (group admins only). currency must be an ISO 4217 code.",
         "x-access": "manage",
         "security": [
           {
@@ -637,15 +629,15 @@
                     "type": "string",
                     "pattern": "^[A-Z]{3}$"
                   },
-                  "category": {
-                    "type": "string",
-                    "minLength": 1,
-                    "maxLength": 64
-                  },
                   "groupId": {
                     "type": "string",
                     "format": "uuid",
                     "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+                  },
+                  "createdAt": {
+                    "type": "string",
+                    "format": "date-time",
+                    "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z|([+-](?:[01]\\d|2[0-3]):[0-5]\\d)))$"
                   }
                 },
                 "additionalProperties": false,
@@ -687,12 +679,6 @@
                       "minLength": 1,
                       "maxLength": 128
                     },
-                    "category": {
-                      "nullable": true,
-                      "type": "string",
-                      "minLength": 1,
-                      "maxLength": 64
-                    },
                     "currency": {
                       "type": "string",
                       "pattern": "^[A-Z]{3}$"
@@ -733,7 +719,6 @@
                     "ownerType",
                     "ownerId",
                     "name",
-                    "category",
                     "currency",
                     "archived",
                     "deleted",
@@ -815,12 +800,6 @@
                       "minLength": 1,
                       "maxLength": 128
                     },
-                    "category": {
-                      "nullable": true,
-                      "type": "string",
-                      "minLength": 1,
-                      "maxLength": 64
-                    },
                     "currency": {
                       "type": "string",
                       "pattern": "^[A-Z]{3}$"
@@ -861,7 +840,6 @@
                     "ownerType",
                     "ownerId",
                     "name",
-                    "category",
                     "currency",
                     "archived",
                     "deleted",
@@ -889,7 +867,7 @@
       },
       "patch": {
         "operationId": "update_account",
-        "summary": "Rename an account or change its category. Requires manage access.",
+        "summary": "Rename an account. Requires manage access.",
         "x-access": "manage",
         "security": [
           {
@@ -922,12 +900,6 @@
                     "type": "string",
                     "minLength": 1,
                     "maxLength": 128
-                  },
-                  "category": {
-                    "nullable": true,
-                    "type": "string",
-                    "minLength": 1,
-                    "maxLength": 64
                   }
                 },
                 "additionalProperties": false,
@@ -966,12 +938,6 @@
                       "minLength": 1,
                       "maxLength": 128
                     },
-                    "category": {
-                      "nullable": true,
-                      "type": "string",
-                      "minLength": 1,
-                      "maxLength": 64
-                    },
                     "currency": {
                       "type": "string",
                       "pattern": "^[A-Z]{3}$"
@@ -1012,7 +978,6 @@
                     "ownerType",
                     "ownerId",
                     "name",
-                    "category",
                     "currency",
                     "archived",
                     "deleted",
@@ -1152,12 +1117,6 @@
                       "minLength": 1,
                       "maxLength": 128
                     },
-                    "category": {
-                      "nullable": true,
-                      "type": "string",
-                      "minLength": 1,
-                      "maxLength": 64
-                    },
                     "currency": {
                       "type": "string",
                       "pattern": "^[A-Z]{3}$"
@@ -1198,7 +1157,6 @@
                     "ownerType",
                     "ownerId",
                     "name",
-                    "category",
                     "currency",
                     "archived",
                     "deleted",
@@ -1280,12 +1238,6 @@
                       "minLength": 1,
                       "maxLength": 128
                     },
-                    "category": {
-                      "nullable": true,
-                      "type": "string",
-                      "minLength": 1,
-                      "maxLength": 64
-                    },
                     "currency": {
                       "type": "string",
                       "pattern": "^[A-Z]{3}$"
@@ -1326,7 +1278,6 @@
                     "ownerType",
                     "ownerId",
                     "name",
-                    "category",
                     "currency",
                     "archived",
                     "deleted",
@@ -1408,12 +1359,6 @@
                       "minLength": 1,
                       "maxLength": 128
                     },
-                    "category": {
-                      "nullable": true,
-                      "type": "string",
-                      "minLength": 1,
-                      "maxLength": 64
-                    },
                     "currency": {
                       "type": "string",
                       "pattern": "^[A-Z]{3}$"
@@ -1454,7 +1399,6 @@
                     "ownerType",
                     "ownerId",
                     "name",
-                    "category",
                     "currency",
                     "archived",
                     "deleted",
@@ -1561,10 +1505,13 @@
                             "maxLength": 32
                           },
                           "category": {
-                            "nullable": true,
                             "type": "string",
-                            "minLength": 1,
-                            "maxLength": 64
+                            "enum": [
+                              "liquid",
+                              "investment",
+                              "fixed",
+                              "liability"
+                            ]
                           },
                           "currency": {
                             "type": "string",
@@ -1611,7 +1558,7 @@
       },
       "post": {
         "operationId": "create_asset",
-        "summary": "Add an asset to an account, e.g. a stock with its ticker code. Currency defaults to the account currency.",
+        "summary": "Add an asset to an account, e.g. a stock with its ticker code. Category is required: liquid, investment, fixed or liability. Currency defaults to the account currency. createdAt may be supplied for imports.",
         "x-access": "manage",
         "security": [
           {
@@ -1656,13 +1603,23 @@
                   },
                   "category": {
                     "type": "string",
-                    "minLength": 1,
-                    "maxLength": 64
+                    "enum": [
+                      "liquid",
+                      "investment",
+                      "fixed",
+                      "liability"
+                    ]
+                  },
+                  "createdAt": {
+                    "type": "string",
+                    "format": "date-time",
+                    "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z|([+-](?:[01]\\d|2[0-3]):[0-5]\\d)))$"
                   }
                 },
                 "additionalProperties": false,
                 "required": [
-                  "name"
+                  "name",
+                  "category"
                 ]
               }
             }
@@ -1698,10 +1655,13 @@
                       "maxLength": 32
                     },
                     "category": {
-                      "nullable": true,
                       "type": "string",
-                      "minLength": 1,
-                      "maxLength": 64
+                      "enum": [
+                        "liquid",
+                        "investment",
+                        "fixed",
+                        "liability"
+                      ]
                     },
                     "currency": {
                       "type": "string",
@@ -1805,10 +1765,13 @@
                       "maxLength": 32
                     },
                     "category": {
-                      "nullable": true,
                       "type": "string",
-                      "minLength": 1,
-                      "maxLength": 64
+                      "enum": [
+                        "liquid",
+                        "investment",
+                        "fixed",
+                        "liability"
+                      ]
                     },
                     "currency": {
                       "type": "string",
@@ -1848,7 +1811,7 @@
       },
       "patch": {
         "operationId": "update_asset",
-        "summary": "Rename an asset or change its code or category.",
+        "summary": "Update an asset's name, code, category, or currency. Changing currency reinterprets all valuations in the new currency and preserves their integer minor-unit amounts.",
         "x-access": "manage",
         "security": [
           {
@@ -1892,6 +1855,10 @@
                     "minLength": 1,
                     "maxLength": 128
                   },
+                  "currency": {
+                    "type": "string",
+                    "pattern": "^[A-Z]{3}$"
+                  },
                   "code": {
                     "nullable": true,
                     "type": "string",
@@ -1899,10 +1866,13 @@
                     "maxLength": 32
                   },
                   "category": {
-                    "nullable": true,
                     "type": "string",
-                    "minLength": 1,
-                    "maxLength": 64
+                    "enum": [
+                      "liquid",
+                      "investment",
+                      "fixed",
+                      "liability"
+                    ]
                   }
                 },
                 "additionalProperties": false,
@@ -1941,10 +1911,13 @@
                       "maxLength": 32
                     },
                     "category": {
-                      "nullable": true,
                       "type": "string",
-                      "minLength": 1,
-                      "maxLength": 64
+                      "enum": [
+                        "liquid",
+                        "investment",
+                        "fixed",
+                        "liability"
+                      ]
                     },
                     "currency": {
                       "type": "string",
@@ -1984,7 +1957,7 @@
       },
       "delete": {
         "operationId": "delete_asset",
-        "summary": "Soft-delete an asset. An account must keep at least one asset.",
+        "summary": "Soft-delete an asset. The account may be left empty.",
         "x-access": "manage",
         "security": [
           {
@@ -2268,6 +2241,12 @@
                             "type": "string",
                             "format": "date-time",
                             "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z|([+-](?:[01]\\d|2[0-3]):[0-5]\\d)))$"
+                          },
+                          "effectiveAt": {
+                            "nullable": true,
+                            "type": "string",
+                            "format": "date-time",
+                            "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z|([+-](?:[01]\\d|2[0-3]):[0-5]\\d)))$"
                           }
                         },
                         "required": [
@@ -2275,7 +2254,8 @@
                           "date",
                           "amountMinor",
                           "source",
-                          "recordedAt"
+                          "recordedAt",
+                          "effectiveAt"
                         ],
                         "additionalProperties": false
                       }
@@ -2305,7 +2285,7 @@
     "/api/v1/accounts/{accountId}/assets/{assetId}/valuations/{date}": {
       "put": {
         "operationId": "put_valuation",
-        "summary": "Record what an asset was worth on a date. A second valuation for the same asset and date replaces the first. amountMinor is an integer string in minor units.",
+        "summary": "Record what an asset was worth on a date. A second valuation for the same asset and date replaces the first. amountMinor is an integer string in minor units. Imports may supply recordedAt (record creation time) and effectiveAt (original valuation timestamp); date controls the valuation day.",
         "x-access": "write",
         "security": [
           {
@@ -2365,6 +2345,17 @@
                       "manual",
                       "plugin"
                     ]
+                  },
+                  "recordedAt": {
+                    "type": "string",
+                    "format": "date-time",
+                    "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z|([+-](?:[01]\\d|2[0-3]):[0-5]\\d)))$"
+                  },
+                  "effectiveAt": {
+                    "nullable": true,
+                    "type": "string",
+                    "format": "date-time",
+                    "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z|([+-](?:[01]\\d|2[0-3]):[0-5]\\d)))$"
                   }
                 },
                 "additionalProperties": false,
@@ -2408,6 +2399,12 @@
                       "type": "string",
                       "format": "date-time",
                       "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z|([+-](?:[01]\\d|2[0-3]):[0-5]\\d)))$"
+                    },
+                    "effectiveAt": {
+                      "nullable": true,
+                      "type": "string",
+                      "format": "date-time",
+                      "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z|([+-](?:[01]\\d|2[0-3]):[0-5]\\d)))$"
                     }
                   },
                   "required": [
@@ -2415,7 +2412,8 @@
                     "date",
                     "amountMinor",
                     "source",
-                    "recordedAt"
+                    "recordedAt",
+                    "effectiveAt"
                   ],
                   "additionalProperties": false
                 }
@@ -2568,6 +2566,17 @@
                             "manual",
                             "plugin"
                           ]
+                        },
+                        "recordedAt": {
+                          "type": "string",
+                          "format": "date-time",
+                          "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z|([+-](?:[01]\\d|2[0-3]):[0-5]\\d)))$"
+                        },
+                        "effectiveAt": {
+                          "nullable": true,
+                          "type": "string",
+                          "format": "date-time",
+                          "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z|([+-](?:[01]\\d|2[0-3]):[0-5]\\d)))$"
                         }
                       },
                       "required": [
@@ -2625,6 +2634,12 @@
                             "type": "string",
                             "format": "date-time",
                             "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z|([+-](?:[01]\\d|2[0-3]):[0-5]\\d)))$"
+                          },
+                          "effectiveAt": {
+                            "nullable": true,
+                            "type": "string",
+                            "format": "date-time",
+                            "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z|([+-](?:[01]\\d|2[0-3]):[0-5]\\d)))$"
                           }
                         },
                         "required": [
@@ -2632,7 +2647,8 @@
                           "date",
                           "amountMinor",
                           "source",
-                          "recordedAt"
+                          "recordedAt",
+                          "effectiveAt"
                         ],
                         "additionalProperties": false
                       }

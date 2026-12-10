@@ -70,11 +70,13 @@ test('api：字段语法、--json、--schema，写操作以 cli 身份进审计'
     const schema = await cli.json('api', 'put_valuation', '--schema')
     assert.ok(schema.required.includes('amountMinor'))
 
-    const account = await cli.json('api', 'create_account', 'name=工资卡', 'currency=CNY', 'category=储蓄')
+    const account = await cli.json('api', 'create_account', 'name=工资卡', 'currency=CNY')
     assert.equal(account.name, '工资卡')
-    assert.equal(account.category, '储蓄')
+    assert.equal(Object.hasOwn(account, 'category'), false)
+    await cli.json('api', 'create_asset', 'accountId=' + account.id, 'name=工资卡', 'category=liquid')
     const assets = await cli.json('api', 'list_assets', 'accountId=' + account.id, 'limit:=5')
     const assetId = assets.items[0].id
+    assert.equal(assets.items[0].category, 'liquid')
     // amountMinor=… 保持字符串，不会被当成数字丢精度
     await cli.json('api', 'put_valuation', 'accountId=' + account.id, 'assetId=' + assetId, 'date=2026-11-27', 'amountMinor=9007199254740993')
     const value = await cli.json('api', 'get_value', 'accountId=' + account.id, 'assetId=' + assetId)

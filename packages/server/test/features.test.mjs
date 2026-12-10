@@ -64,7 +64,9 @@ async function boot(plugins, existing) {
 
 async function accountWithAsset(server) {
   const account = (await server.json('/api/v1/accounts', { method: 'POST', body: { name: '工资卡', currency: 'CNY' } })).body
-  const assetId = (await server.json('/api/v1/accounts/' + account.id + '/assets')).body.items[0].id
+  const assetId = (await server.json('/api/v1/accounts/' + account.id + '/assets', {
+    method: 'POST', body: { name: '工资卡', category: 'liquid' },
+  })).body.id
   return { accountId: account.id, assetId }
 }
 

@@ -90,6 +90,8 @@ export interface PluginTransaction {
   core: CoreClient
 }
 export interface PluginCall {
+  // 依赖插件可能在内部开启事务或联网，只能在本插件事务外调用。
+  readDependency(tool: string, input: Record<string, unknown>): Promise<unknown>
   principal: Principal
   // 已按 inputSchema 校验过；路径参数也合并在里面
   input: Readonly<Record<string, unknown>>

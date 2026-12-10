@@ -1,6 +1,6 @@
 ﻿import type { Row, StorageSession } from '@folio-ledger/plugin-sdk'
 import { minorUnits } from '@folio-ledger/spec'
-import type { Access, Principal } from '@folio-ledger/spec'
+import type { Access, AssetCategory, Principal } from '@folio-ledger/spec'
 import { visibleAccounts, type VisibleAccount } from './accounts.js'
 import { missing } from './errors.js'
 import { tables } from './schema.js'
@@ -64,14 +64,14 @@ export async function getOverview(session: StorageSession, principal: Principal,
       }
       items.push({
         id: asset.id as string, name: asset.name as string, code: (asset.code as string | null) ?? null,
-        category: (asset.category as string | null) ?? null, currency, status: value.status,
+        category: asset.category as AssetCategory, currency, status: value.status,
         amountMinor: value.status === 'valued' ? value.amountMinor : null,
         date: value.status === 'valued' ? value.date : null,
         source: value.status === 'valued' ? value.source : null,
       })
     }
     result.push({
-      id: account.id, name: account.name, category: account.category, ownerType: account.ownerType,
+      id: account.id, name: account.name, ownerType: account.ownerType,
       ownerId: account.ownerId, archived: account.archived === 1, access, assets: items,
     })
   }
@@ -101,7 +101,7 @@ export async function searchAssets(session: StorageSession, principal: Principal
   })
   return rows.map((row) => ({
     id: row.id as string, accountId: row.account_id as string, accountName: names.get(row.account_id as string)!,
-    name: row.name as string, code: (row.code as string | null) ?? null, category: (row.category as string | null) ?? null,
+    name: row.name as string, code: (row.code as string | null) ?? null, category: row.category as AssetCategory,
     currency: row.currency as string, createdAt: row.created_at as string,
   }))
 }

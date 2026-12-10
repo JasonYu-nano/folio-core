@@ -62,7 +62,7 @@ test('HTTP：工具与 API 操作一一对应，带说明、注解和输出 sche
     const { tools } = await client.listTools()
     assert.equal(tools.length, total)
     const create = tools.find((tool) => tool.name === 'create_account')
-    assert.match(create.description, /default asset/)
+    assert.match(create.description, /starts empty/)
     assert.equal(create.annotations.readOnlyHint, false)
     assert.deepEqual(create.inputSchema.required.sort(), ['currency', 'name'])
     assert.equal(tools.find((tool) => tool.name === 'delete_account').annotations.destructiveHint, true)
@@ -76,6 +76,9 @@ test('HTTP：工具与 API 操作一一对应，带说明、注解和输出 sche
     assert.deepEqual(JSON.parse(text(created)), created.structuredContent)
 
     const accountId = created.structuredContent.id
+    const empty = await client.callTool({ name: 'list_assets', arguments: { accountId } })
+    assert.deepEqual(empty.structuredContent.items, [])
+    await client.callTool({ name: 'create_asset', arguments: { accountId, name: '工资卡', category: 'liquid' } })
     const assets = await client.callTool({ name: 'list_assets', arguments: { accountId } })
     const assetId = assets.structuredContent.items[0].id
     await client.callTool({ name: 'put_valuation', arguments: { accountId, assetId, date: '2026-11-27', amountMinor: '500000' } })

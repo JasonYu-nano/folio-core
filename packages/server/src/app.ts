@@ -165,7 +165,7 @@ async function dispatch(session: Session, operation: Operation, input: Input, pr
     case 'put_valuation':
       return putValuation(session, principal, {
         accountId: input.accountId, assetId: input.assetId, date: input.date,
-        amountMinor: input.amountMinor, source: input.source,
+        amountMinor: input.amountMinor, source: input.source, recordedAt: input.recordedAt, effectiveAt: input.effectiveAt,
       })
     case 'write_valuations':
       return { items: await writeValuations(session, principal, input.items) }

@@ -1,7 +1,7 @@
 ﻿import type { Row, StorageSession } from '@folio-ledger/plugin-sdk'
-import type { Principal } from '@folio-ledger/spec'
+import type { AssetCategory, Principal } from '@folio-ledger/spec'
 import { loadAccount } from './accounts.js'
-import { conflict, missing } from './errors.js'
+import { missing } from './errors.js'
 import { tables } from './schema.js'
 import { paging, selectOne, uuid, type Paging } from './store.js'
 
@@ -10,7 +10,7 @@ export interface Asset {
   accountId: string
   name: string
   code: string | null
-  category: string | null
+  category: AssetCategory
   currency: string
   createdAt: string
 }
@@ -20,7 +20,7 @@ const toAsset = (row: Row): Asset => ({
   accountId: row.account_id as string,
   name: row.name as string,
   code: (row.code as string | null) ?? null,
-  category: (row.category as string | null) ?? null,
+  category: row.category as AssetCategory,
   currency: row.currency as string,
   createdAt: row.created_at as string,
 })
@@ -46,13 +46,13 @@ export async function loadAsset(
 
 export async function createAsset(
   session: StorageSession, principal: Principal, accountId: string,
-  input: { name: string; currency?: string; code?: string; category?: string },
+  input: { name: string; currency?: string; code?: string; category: AssetCategory; createdAt?: string },
 ): Promise<Asset> {
   const { account } = await loadAccount(session, principal, accountId, 'manage')
   const asset: Asset = {
     id: uuid(), accountId, name: input.name, code: input.code ?? null,
-    category: input.category ?? null, currency: input.currency ?? account.currency,
-    createdAt: new Date().toISOString(),
+    category: input.category, currency: input.currency ?? account.currency,
+    createdAt: input.createdAt === undefined ? new Date().toISOString() : new Date(input.createdAt).toISOString(),
   }
   await session.insert(tables.assets, {
     id: asset.id, account_id: accountId, name: asset.name, code: asset.code,
@@ -63,27 +63,23 @@ export async function createAsset(
 
 export async function updateAsset(
   session: StorageSession, principal: Principal, accountId: string, assetId: string,
-  changes: { name?: string; code?: string | null; category?: string | null },
+  changes: { name?: string; currency?: string; code?: string | null; category?: AssetCategory },
 ): Promise<Asset> {
   const asset = await loadAsset(session, principal, accountId, assetId)
   await loadAccount(session, principal, accountId, 'manage')
   const row: Row = {}
   if (changes.name !== undefined) row.name = changes.name
+  if (changes.currency !== undefined) row.currency = changes.currency
   if (changes.code !== undefined) row.code = changes.code
   if (changes.category !== undefined) row.category = changes.category
   await session.update(tables.assets, { id: asset.id }, row)
   return { ...asset, ...row } as Asset
 }
 
-// 资金币种一旦有估值就锁定，否则历史金额与币种不再对得上
 export async function deleteAsset(
   session: StorageSession, principal: Principal, accountId: string, assetId: string,
 ): Promise<void> {
   const asset = await loadAsset(session, principal, accountId, assetId)
   await loadAccount(session, principal, accountId, 'manage')
-  const remaining = await session.select(tables.assets, { where: { account_id: accountId, deleted_at: null } })
-  if (remaining.length <= 1) {
-    throw conflict('An account must keep at least one asset')
-  }
   await session.update(tables.assets, { id: asset.id }, { deleted_at: new Date().toISOString() })
 }

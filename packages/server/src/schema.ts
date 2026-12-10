@@ -44,14 +44,14 @@ export const coreMigrations: Migration[] = [{
       ['group_id', 'user_id']),
     // 归属用 owner_type + owner_id：owner 可能是用户，也可能是群组，不做外键
     table(tables.accounts, [text('id'), text('owner_type'), text('owner_id'), text('name'),
-      text('category', true), text('currency'), integer('archived'), integer('version'),
+      text('currency'), integer('archived'), integer('version'),
       text('created_at'), text('updated_at'), text('deleted_at', true)],
       [index('owner_type', 'owner_id'), index('deleted_at')]),
     table(tables.assets, [text('id'), text('account_id'), text('name'), text('code', true),
-      text('category', true), text('currency'), text('created_at'), text('deleted_at', true)],
+      text('category'), text('currency'), text('created_at'), text('deleted_at', true)],
       [index('account_id')], [reference(['account_id'], tables.accounts)]),
     table(tables.valuations, [text('id'), text('asset_id'), text('date'), text('amount_minor'),
-      text('source'), text('recorded_at')],
+      text('source'), text('recorded_at'), text('effective_at', true)],
       [unique('asset_id', 'date'), index('date')], [reference(['asset_id'], tables.assets)]),
     // 授权以群组为单位：同一账户在不同群组里可以有不同的能力
     table(tables.grants, [text('id'), text('account_id'), text('group_id'), text('capability')],
