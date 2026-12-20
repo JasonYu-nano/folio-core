@@ -32,7 +32,8 @@ export async function handleRedirect(
   const parsed = parseInput(authRedirects[name].input, { ...query, ...form, ...params })
   const { provider, ...rest } = parsed
   const clear = cookie(cookies, cookies.oauth, '', 0)
-  const finished = await identity.finish(provider, rest as Record<string, string>, readCookie(request.headers.cookie, cookies.oauth))
+  const formOnly = name === 'finish_login_form' && !url.search
+  const finished = await identity.finish(provider, rest as Record<string, string>, readCookie(request.headers.cookie, cookies.oauth), formOnly)
     .catch((error: unknown) => {
       response.setHeader('set-cookie', [clear])
       throw error
@@ -52,7 +53,7 @@ export async function handleAuth(
   const { identity, storage, cookies } = service
   const parsed = parseInput(authOperations[name].input, input) as Record<string, string>
   const user = principal!
-  // 只读 Token 不能签绑定票据、解绑身份或吊销会话：这些都会改变谁能登录
+  // 只读 Token 不能修改个人资料、身份绑定或会话。
   if (principal?.readOnly && authOperations[name].method !== 'GET') {
     throw forbidden('This token is read-only')
   }
@@ -62,9 +63,28 @@ export async function handleAuth(
     case 'list_providers':
       body = { items: identity.list() }
       break
-    case 'get_me': {
-      const row = await storage.transaction((session) => selectOne(session, tables.users, { id: user.userId }))
-      body = { id: row!.id, name: row!.name, createdAt: row!.created_at, method: user.method }
+    case 'provider_notification':
+      await identity.receiveNotification(parsed.provider!, parsed.payload!)
+      body = {}
+      break
+    case 'exchange_mobile_code': {
+      const session = await identity.exchangeMobileCode(parsed.code!, parsed.verifier!)
+      set.push(cookie(cookies, cookies.session, session.secret, session.maxAge))
+      body = {}
+      break
+    }
+    case 'get_me':
+    case 'update_me': {
+      body = await storage.transaction(async (session) => {
+        const where = { id: user.userId }
+        if (name === 'update_me') {
+          await session.update(tables.users, where, { name: parsed.name! })
+          await audit(session, { ...actor(user), action: 'auth.update_me', target: user.userId, outcome: 'ok' })
+        }
+        const row = await selectOne(session, tables.users, where)
+        if (!row) throw missing('User')
+        return { id: row.id, name: row.name, createdAt: row.created_at, method: user.method }
+      })
       break
     }
     case 'list_identities':

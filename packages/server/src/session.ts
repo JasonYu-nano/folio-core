@@ -15,6 +15,7 @@ export const digestOf = (value: string) => createHash('sha256').update(value).di
 
 export async function createSession(
   session: StorageSession, userId: string, provider: string | null, ttlDays: number,
+  login?: { key: string; startedAt: string },
 ): Promise<{ id: string; secret: string; expiresAt: string; maxAge: number }> {
   const secret = 'folio_s_' + randomBytes(32).toString('base64url')
   const now = new Date()
@@ -22,6 +23,7 @@ export async function createSession(
   const id = uuid()
   await session.insert(tables.sessions, {
     id, user_id: userId, digest: digestOf(secret), provider,
+    login_key: login?.key ?? null, login_started_at: login?.startedAt ?? null,
     created_at: now.toISOString(), expires_at: expiresAt, last_used_at: now.toISOString(),
   })
   return { id, secret, expiresAt, maxAge: ttlDays * 24 * 60 * 60 }
@@ -36,7 +38,7 @@ export async function findSession(session: StorageSession, secret: string): Prom
     return undefined
   }
   const now = Date.now()
-  if (Date.parse(row.expires_at as string) <= now) {
+  if ((row.provider && (!row.login_key || !row.login_started_at)) || Date.parse(row.expires_at as string) <= now) {
     await session.delete(tables.sessions, { id: row.id as string })
     return undefined
   }

@@ -1,13 +1,13 @@
 ﻿import { createHash, randomBytes, timingSafeEqual } from 'node:crypto'
 import { readFile } from 'node:fs/promises'
 import { isAbsolute, resolve } from 'node:path'
-import type { IdentityPlugin, IdentityProfile, IdentityProvider, SecretRef, Storage } from '@folio-ledger/plugin-sdk'
+import type { IdentityPlugin, IdentityProfile, IdentityProvider, SecretRef, Storage, StorageSession } from '@folio-ledger/plugin-sdk'
 import type { Principal } from '@folio-ledger/spec'
 import { audit, actor } from './audit.js'
 import type { TokenStore } from './auth.js'
 import { isLocalOnly } from './config.js'
 import type { Config } from './config.js'
-import { conflict, FolioError, missing, report, unauthorized } from './errors.js'
+import { conflict, FolioError, invalid, missing, report, unauthorized } from './errors.js'
 import { loadPlugin } from './plugins.js'
 import { tables } from './schema.js'
 import { createSession, digestOf } from './session.js'
@@ -15,7 +15,25 @@ import { selectOne, uuid } from './store.js'
 import { registerUser } from './users.js'
 
 const stateTtl = 10 * 60 * 1000
+const loginKey = (provider: string, subject: string) => digestOf(JSON.stringify([provider, subject]))
 const invalidState = () => new FolioError(400, 'invalid_state', 'Login state is missing, expired or belongs to another browser')
+const unnamedUser = '用户'
+
+function profileName(value: string | null | undefined): string | null {
+  const name = value?.trim().slice(0, 128)
+  return name && !/\p{Cc}/u.test(name) ? name : null
+}
+
+// 只有原登录渠道可以补全自动注册的默认名。即使用户主动改回了「用户」，也保留其选择。
+async function fillDefaultName(session: StorageSession, userId: string, provider: string, name: string) {
+  const where = { id: userId, name: unnamedUser }
+  if (name === unnamedUser || !await selectOne(session, tables.users, where)) return
+  const actor = { user_id: userId, outcome: 'ok' }
+  if (!await selectOne(session, tables.audit, { ...actor, action: 'auth.register', target: provider })
+    || await selectOne(session, tables.audit, { ...actor, action: 'auth.update_me' })) return
+  await session.update(tables.users, where, { name })
+  await audit(session, { userId, action: 'auth.fill_default_name', target: provider, outcome: 'ok' })
+}
 
 export interface LoadedProvider {
   id: string
@@ -115,6 +133,37 @@ export class IdentityService {
     return [...this.providers.values()].map(({ id, displayName }) => ({ id, displayName }))
   }
 
+  async receiveNotification(providerId: string, payload: string): Promise<void> {
+    const { provider } = this.provider(providerId)
+    if (!provider.verifyNotification) throw missing('Notification endpoint')
+    // 先验签，再进事务。通知不使用浏览器登录态，也不能由客户端指定要退出的用户。
+    const event = await provider.verifyNotification(payload).catch((error: unknown) => {
+      if ((error as { code?: string })?.code === 'invalid_notification') throw invalid('Invalid identity notification')
+      throw new FolioError(503, 'provider_unavailable', 'Unable to verify identity notification')
+    })
+    if (!event) return
+    if (!event.subject || event.subject.length > 255 || !Number.isSafeInteger(event.revokedAt)
+      || event.revokedAt <= 0 || event.revokedAt > Date.now() + 60_000) {
+      throw invalid('Invalid identity notification')
+    }
+    const id = loginKey(providerId, event.subject)
+    const revokedAt = new Date(event.revokedAt).toISOString()
+    await this.storage.transaction(async (session) => {
+      // 每个提供方身份只存最新撤销时间，重复或延迟通知不能影响重新授权后的登录。
+      const last = await selectOne(session, tables.revocations, { id })
+      if (last && (last.revoked_at as string) >= revokedAt) return
+      if (last) await session.update(tables.revocations, { id }, { revoked_at: revokedAt })
+      else await session.insert(tables.revocations, { id, revoked_at: revokedAt })
+      const where = { login_key: id, login_started_at: { lte: revokedAt } }
+      await session.delete(tables.mobileCodes, where)
+      await session.delete(tables.sessions, where)
+      const identity = await selectOne(session, tables.identities, { provider: providerId, subject: event.subject })
+      if (identity) {
+        await audit(session, { userId: identity.user_id as string, action: 'auth.consent_revoked', target: providerId, outcome: 'ok' })
+      }
+    })
+  }
+
   private provider(id: string): LoadedProvider {
     const found = this.providers.get(id)
     if (!found) {
@@ -151,10 +200,20 @@ export class IdentityService {
   }
 
   async start(
-    input: { provider: string; mode: 'login' | 'link'; ticket?: string; returnTo?: string },
+    input: { provider: string; mode: 'login' | 'link'; ticket?: string; returnTo?: string; mobileChallenge?: string },
     current: Principal | undefined,
   ): Promise<StartResult> {
     const { provider } = this.provider(input.provider)
+    const mobileCallback = this.config.auth.mobileCallback
+    if (input.mobileChallenge && !mobileCallback) {
+      throw invalid('Mobile sign-in is not configured')
+    }
+    if (provider.responseMode === 'native' && !input.mobileChallenge) {
+      throw invalid('This provider requires native mobile sign-in')
+    }
+    if (input.mobileChallenge && (input.mode !== 'login' || input.ticket || input.returnTo)) {
+      throw invalid('Mobile sign-in cannot be combined with linking or a web redirect')
+    }
     const now = Date.now()
     const state = hex(32)
     const binding = hex(32)
@@ -187,7 +246,10 @@ export class IdentityService {
       }
       await session.insert(tables.loginStates, {
         id: state, provider: input.provider, binding: digestOf(binding), mode: linkUser ? 'link' : 'login',
-        user_id: linkUser, code_verifier: codeVerifier, nonce, return_to: this.returnTo(returnTo),
+        user_id: linkUser, code_verifier: codeVerifier, nonce,
+        return_to: input.mobileChallenge
+          ? mobileCallback + '?state=' + input.mobileChallenge
+          : this.returnTo(returnTo),
         created_at: new Date(now).toISOString(), expires_at: new Date(now + stateTtl).toISOString(),
       })
     })
@@ -198,8 +260,11 @@ export class IdentityService {
     return { location, binding, crossSite: provider.responseMode === 'form_post' }
   }
 
-  async finish(providerId: string, params: Record<string, string>, binding: string | undefined): Promise<FinishResult> {
+  async finish(providerId: string, params: Record<string, string>, binding: string | undefined, formOnly: boolean): Promise<FinishResult> {
     const { provider } = this.provider(providerId)
+    if (provider.responseMode === 'native' && !formOnly) {
+      throw invalid('Native credentials must be posted in the form body')
+    }
     const state = params.state
     if (!state || !/^[a-f0-9]{64}$/.test(state) || !binding || !/^[a-f0-9]{64}$/.test(binding)) {
       throw invalidState()
@@ -219,6 +284,12 @@ export class IdentityService {
     const mode = row.mode as 'login' | 'link'
     const linkUser = (row.user_id as string | null) ?? null
     const location = row.return_to as string
+    const mobileCallback = this.config.auth.mobileCallback
+    const mobile = mobileCallback && location.startsWith(mobileCallback + '?state=')
+    if (!mobile && !/^https?:/.test(location)) throw invalidState()
+    if (provider.responseMode === 'native' && (mode !== 'login' || !mobile)) {
+      throw invalidState()
+    }
     const action = mode === 'link' ? 'auth.link' : 'auth.login'
 
     let profile: IdentityProfile
@@ -238,8 +309,14 @@ export class IdentityService {
       return { location: this.withError(location, 'provider_error') }
     }
 
+    const login = { key: loginKey(providerId, profile.subject), startedAt: row.created_at as string }
     return this.storage.transaction(async (session) => {
+      // 通知可能在第三方授权或验签期间到达。撤销前发起的流程不能再创建账户或签发凭据。
+      const revoked = await selectOne(session, tables.revocations, { id: login.key })
+      if (revoked && (revoked.revoked_at as string) >= login.startedAt) throw invalidState()
       const identity = await selectOne(session, tables.identities, { provider: providerId, subject: profile.subject })
+      // Apple 可能只在授权时提供一次姓名，后续空回调不能清掉已保存的姓名。
+      const name = profileName(profile.name) ?? profileName(identity?.name as string | null | undefined)
       let userId: string
       if (mode === 'link') {
         if (!linkUser || !await selectOne(session, tables.users, { id: linkUser })) {
@@ -252,8 +329,9 @@ export class IdentityService {
         userId = linkUser
       } else if (identity) {
         userId = identity.user_id as string
+        if (name) await fillDefaultName(session, userId, providerId, name)
       } else if (this.config.auth.registration === 'open') {
-        userId = (await registerUser(session, profile.name ?? profile.email ?? providerId + ' user')).id
+        userId = (await registerUser(session, name ?? unnamedUser)).id
         await audit(session, { userId, action: 'auth.register', target: providerId, outcome: 'ok' })
       } else {
         await audit(session, { action, target: providerId, outcome: 'denied', detail: 'Identity is not linked to any user' })
@@ -261,7 +339,7 @@ export class IdentityService {
       }
 
       const stamp = new Date().toISOString()
-      const details = { email: profile.email ?? null, name: profile.name ?? null, last_used_at: stamp }
+      const details = { email: profile.email ?? null, name, last_used_at: stamp }
       if (identity) {
         await session.update(tables.identities, { id: identity.id as string }, details)
       } else {
@@ -269,10 +347,45 @@ export class IdentityService {
           id: uuid(), user_id: userId, provider: providerId, subject: profile.subject, created_at: stamp, ...details,
         })
       }
+      // 系统浏览器和原生客户端不共享 Cookie。回调只携带短效授权码，客户端另行证明持有 verifier。
+      if (mobile) {
+        const code = hex(32)
+        const now = Date.now()
+        for (const old of await session.select(tables.mobileCodes)) {
+          if (Date.parse(old.expires_at as string) <= now) {
+            await session.delete(tables.mobileCodes, { id: old.id as string })
+          }
+        }
+        await session.insert(tables.mobileCodes, {
+          id: digestOf(code), user_id: userId, provider: providerId,
+          login_key: login.key, login_started_at: login.startedAt,
+          challenge: new URL(location).searchParams.get('state')!, expires_at: new Date(now + 60_000).toISOString(),
+        })
+        return { location: location + '&code=' + code }
+      }
       // 每次登录都换新会话，不复用旧的，避免会话固定
-      const created = await createSession(session, userId, providerId, this.config.auth.sessionTtlDays)
+      const created = await createSession(session, userId, providerId, this.config.auth.sessionTtlDays, login)
       await audit(session, { userId, method: 'session', credentialId: created.id, action, target: providerId, outcome: 'ok' })
       return { location, session: { secret: created.secret, maxAge: created.maxAge } }
+    })
+  }
+
+  async exchangeMobileCode(code: string, verifier: string) {
+    return this.storage.transaction(async (session) => {
+      const id = digestOf(code)
+      const row = await selectOne(session, tables.mobileCodes, { id })
+      if (!row || !row.login_key || !row.login_started_at || Date.parse(row.expires_at as string) <= Date.now()
+        || !sameHex(row.challenge as string, digestOf(verifier))
+        || !await session.delete(tables.mobileCodes, { id })) {
+        throw invalidState()
+      }
+      const userId = row.user_id as string
+      const provider = row.provider as string
+      const created = await createSession(session, userId, provider, this.config.auth.sessionTtlDays,
+        { key: row.login_key as string, startedAt: row.login_started_at as string })
+      await audit(session, { userId, method: 'session', credentialId: created.id,
+        action: 'auth.login', target: provider, outcome: 'ok' })
+      return created
     })
   }
 

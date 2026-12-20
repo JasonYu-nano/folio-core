@@ -96,12 +96,24 @@ export function createHandler(service: Service): RequestListener {
         send(response, 404, { error: { code: 'not_found', message: 'No such route' } })
         return
       }
+      // 只接受原生客户端的 JSON 请求，防止通过跨站表单植入会话或把 verifier 放入 URL。
+      if (authRoute?.name === 'exchange_mobile_code'
+        && (url.search || cross || !origin || !/^application\/json(?:;|$)/i.test(request.headers['content-type'] ?? ''))) {
+        throw new FolioError(400, 'invalid_request', 'Expected same-origin JSON body')
+      }
+      if (authRoute?.name === 'provider_notification'
+        && (url.search || !/^application\/json(?:;|$)/i.test(request.headers['content-type'] ?? ''))) {
+        throw new FolioError(400, 'invalid_request', 'Expected a JSON notification body')
+      }
       const isPublic = authRoute !== undefined && authOperations[authRoute.name].auth === 'public'
       const principal = isPublic ? undefined : await authenticator.authenticate(request.headers)
       if (principal) {
         requireOriginForSession(method, principal.method, origin)
       }
       const body = await readJson(request)
+      if (authRoute?.name === 'provider_notification' && body && typeof body === 'object' && 'provider' in body) {
+        throw new FolioError(400, 'invalid_request', 'Notification provider must come from the path')
+      }
       const input = { ...queryOf(url), ...(authRoute ?? route)!.params, ...(typeof body === 'object' && body ? body : {}) }
 
       if (authRoute) {

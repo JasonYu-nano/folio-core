@@ -4,6 +4,13 @@ export default {
     const secret = config.secret ? await context.readSecret(config.secret) : undefined
     return {
       ...(config.responseMode && { responseMode: config.responseMode }),
+      async verifyNotification(payload) {
+        if (payload === 'unavailable') throw new Error('provider unavailable')
+        if (payload === 'ignore') return null
+        const match = /^revoked:([a-z]+):(\d+)$/.exec(payload)
+        if (!match) throw Object.assign(new Error('bad signature'), { code: 'invalid_notification' })
+        return { subject: match[1], revokedAt: Number(match[2]) }
+      },
       authorizationUrl({ redirectUri, state, nonce, codeChallenge }) {
         const url = new URL('https://idp.test/authorize')
         url.search = new URLSearchParams({ redirect_uri: redirectUri, state, nonce, code_challenge: codeChallenge }).toString()
@@ -19,6 +26,7 @@ export default {
         if (params.code === 'boom') {
           throw new Error('upstream exploded ' + (secret ?? ''))
         }
+        if (params.code === 'unnamed') return { subject: params.code, name: params.name, email: 'private@idp.test', emailVerified: true }
         return { subject: params.code, name: 'Stub ' + params.code, email: params.code + '@idp.test', emailVerified: true }
       },
     }

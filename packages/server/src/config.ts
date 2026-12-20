@@ -22,6 +22,8 @@ const schema = z.strictObject({
     tokensFile: z.string().min(1).default('./data/tokens.json'),
     // closed：未绑定的第三方身份不会自动建号，要先用已有凭据绑定；自托管默认不对外开放注册
     registration: z.enum(['closed', 'open']).default('closed'),
+    // Only deployment configuration may choose a native return URI. No caller-provided redirect.
+    mobileCallback: z.string().regex(/^[a-z][a-z0-9+.-]*\.[a-z0-9.-]+:\/\/[a-z0-9.-]+\/[a-zA-Z0-9_/-]+$/).optional(),
     sessionTtlDays: z.number().int().min(1).max(365).default(30),
     tokenTtlDays: z.number().int().min(1).max(3650).default(90),
     providers: z.record(pluginId, feature).default({}),

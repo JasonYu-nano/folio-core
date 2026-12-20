@@ -1,5 +1,6 @@
 ﻿import assert from 'node:assert/strict'
 import { mkdtemp, rm, writeFile } from 'node:fs/promises'
+import { createHash } from 'node:crypto'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { test } from 'node:test'
@@ -19,6 +20,7 @@ owner: owner
 allowedOrigins: [${allowedOrigins.map((value) => `'${value}'`).join(', ')}]
 auth:
   tokensFile: ./data/tokens.json
+  mobileCallback: 'org.example.client://login/complete'
   registration: ${registration}
   providers:
 ${providers ? `    stub:
@@ -282,7 +284,7 @@ test('state：浏览器绑定不符、重放、过期都被拒', async () => {
   }
 })
 
-test('registration=open：新身份自动建号，再次登录复用同一用户', async () => {
+test('首次注册采用第三方姓名，修改用户名后组内同步，再次登录不覆盖', async () => {
   const server = await boot({ registration: 'open' })
   try {
     const first = await oauth(server, { code: 'dave' })
@@ -291,11 +293,118 @@ test('registration=open：新身份自动建号，再次登录复用同一用户
     assert.notEqual(me1.id, server.owner.id)
     assert.equal(me1.name, 'Stub dave')
 
+    const headers = { cookie: cookie1, origin: site, 'content-type': 'application/json' }
+    const rename = (body, requestHeaders = headers) => server.call('/api/v1/auth/me', {
+      method: 'PATCH', headers: requestHeaders, body: JSON.stringify(body),
+    })
+    assert.equal((await rename({ name: 'Dave' }, { cookie: cookie1 })).status, 403)
+    assert.equal((await rename({ name: 'Dave', id: server.owner.id })).status, 400)
+    const renamed = await rename({ name: '  阿明 🌿  ' })
+    assert.equal(renamed.status, 200)
+    assert.deepEqual(await renamed.json(), { ...me1, name: '阿明 🌿' })
+    const identities = await (await server.call('/api/v1/auth/identities', { headers })).json()
+    assert.equal(identities.items[0].name, 'Stub dave')
+    const { app } = server.service
+    const owner = { userId: server.owner.id, method: 'token', credentialId: null }
+    const { id: groupId } = await app.call('create_group', { name: '旅行' }, owner)
+    const { code } = await app.call('create_invite', { groupId }, owner)
+    await app.call('join_group', { code }, { userId: me1.id, method: 'session', credentialId: null })
+    const { items } = await app.call('list_members', { groupId }, owner)
+    assert.equal(items.find(member => member.userId === me1.id).name, '阿明 🌿')
+    assert.equal(items.find(member => member.userId === server.owner.id).name, server.owner.name)
+
     const second = await oauth(server, { code: 'dave' })
     const cookie2 = 'folio_session=' + cookieValue(second.finished, 'folio_session').value
     assert.notEqual(cookie1, cookie2, 'each login issues a fresh session')
     const me2 = await (await server.call('/api/v1/auth/me', { headers: { cookie: cookie2 } })).json()
     assert.equal(me2.id, me1.id)
+    assert.equal(me2.name, '阿明 🌿')
+  } finally {
+    await server.close()
+  }
+})
+
+test('用户名可由本人更新，拒绝未登录、只读凭证和无效输入', async () => {
+  const server = await boot({ providers: false })
+  try {
+    const patch = (name, token) => server.call('/api/v1/auth/me', {
+      method: 'PATCH', headers: { ...(token && bearer(token)), 'content-type': 'application/json' },
+      body: JSON.stringify({ name }),
+    })
+    const ro = await server.service.tokens.create({ userId: server.owner.id, name: 'read', readOnly: true, expiresAt: null })
+    assert.equal((await patch('test')).status, 401)
+    assert.equal((await patch('test', ro.token)).status, 403)
+    for (const invalid of ['', '   ', null, 42, 'a\nb', 'x'.repeat(129)]) {
+      assert.equal((await patch(invalid, server.token)).status, 400)
+    }
+    const get = async () => (await server.call('/api/v1/auth/me', { headers: bearer(server.token) })).json()
+    assert.equal((await get()).name, server.owner.name)
+    const name = '名'.repeat(128)
+    assert.equal((await patch(name, server.token)).status, 200)
+    assert.equal((await get()).name, name)
+  } finally {
+    await server.close()
+  }
+})
+
+test('第三方未提供姓名时不以邮箱或登录渠道作为用户名', async () => {
+  const server = await boot({ registration: 'open' })
+  try {
+    const { finished } = await oauth(server, { code: 'unnamed' })
+    const cookie = 'folio_session=' + cookieValue(finished, 'folio_session').value
+    const me = await (await server.call('/api/v1/auth/me', { headers: { cookie } })).json()
+    assert.equal(me.name, '用户')
+    // 重新授权时身份记录收到了姓名，但账号仍保留自动生成的默认名。
+    await server.service.storage.transaction(session => session.update('core__identities',
+      { user_id: me.id, provider: 'stub' }, { name: '小林' }))
+    const again = await oauth(server, { code: 'unnamed' })
+    const headers = { cookie: 'folio_session=' + cookieValue(again.finished, 'folio_session').value }
+    assert.deepEqual(await (await server.call('/api/v1/auth/me', { headers })).json(), { ...me, name: '小林' })
+    const identities = await (await server.call('/api/v1/auth/identities', { headers })).json()
+    assert.equal(identities.items[0].name, '小林')
+  } finally {
+    await server.close()
+  }
+})
+
+test('移动登录在重新授权时补全默认名，空回调保留姓名，手动改回「用户」也不覆盖', async () => {
+  const server = await boot({ registration: 'open' })
+  try {
+    const verifier = 'b'.repeat(64)
+    const mobileChallenge = createHash('sha256').update(verifier).digest('hex')
+    const login = async (name) => {
+      const start = await server.call('/api/v1/auth/stub/start?mobileChallenge=' + mobileChallenge)
+      const state = new URL(start.headers.get('location')).searchParams.get('state')
+      const finish = await server.call('/api/v1/auth/stub/callback', {
+        method: 'POST',
+        headers: { cookie: 'folio_oauth=' + cookieValue(start, 'folio_oauth').value,
+          'content-type': 'application/x-www-form-urlencoded' },
+        body: new URLSearchParams({ state, code: 'unnamed', ...(name && { name }) }),
+      })
+      assert.equal(finish.status, 303)
+      const code = new URL(finish.headers.get('location')).searchParams.get('code')
+      const exchange = await server.call('/api/v1/auth/mobile/exchange', {
+        method: 'POST', headers: { origin: site, 'content-type': 'application/json' },
+        body: JSON.stringify({ code, verifier }),
+      })
+      assert.equal(exchange.status, 200)
+      const headers = { cookie: 'folio_session=' + cookieValue(exchange, 'folio_session').value }
+      const me = await (await server.call('/api/v1/auth/me', { headers })).json()
+      const { items } = await (await server.call('/api/v1/auth/identities', { headers })).json()
+      return { me, providerName: items[0].name, headers }
+    }
+    const initial = await login()
+    assert.equal(initial.me.name, '用户')
+    const named = await login('  张小明  ')
+    assert.deepEqual(named.me, { ...initial.me, name: '张小明' })
+    assert.equal((await login()).providerName, '张小明')
+    assert.equal((await login('   ')).me.name, '张小明')
+    const changed = await server.call('/api/v1/auth/me', {
+      method: 'PATCH', headers: { ...named.headers, origin: site, 'content-type': 'application/json' },
+      body: JSON.stringify({ name: '用户' }),
+    })
+    assert.equal(changed.status, 200)
+    assert.equal((await login('李明')).me.name, '用户')
   } finally {
     await server.close()
   }
@@ -492,5 +601,61 @@ test('form_post 提供方在没有 HTTPS 时拒绝启动', async () => {
     await assert.rejects(() => start(file), /stubpost posts its callback cross-site and requires HTTPS/)
   } finally {
     await rm(directory, { recursive: true, force: true })
+  }
+})
+
+test('撤销通知只退出对应身份，覆盖多端、待兑换的登录码和正在进行的登录，保留账号和重新授权', async () => {
+  const server = await boot({ registration: 'open' })
+  try {
+    const { identity } = server.service
+    const login = async (code, options) => {
+      const { finished } = await oauth(server, { code, ...options })
+      return 'folio_session=' + cookieValue(finished, 'folio_session').value
+    }
+    const me = cookie => server.call('/api/v1/auth/me', { headers: { cookie } })
+    const notify = (payload, extra = {}) => server.call('/api/v1/auth/stub/notifications', {
+      method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ payload, ...extra }),
+    })
+
+    const alice = await login('alice')
+    const otherDevice = await login('alice')
+    const original = await (await me(alice)).json()
+    const otherPerson = await login('bob')
+    const linked = await login('second', { mode: 'link', cookie: alice })
+    assert.equal((await (await me(linked)).json()).id, original.id)
+    const verifier = 'a'.repeat(64)
+    const mobileChallenge = createHash('sha256').update(verifier).digest('hex')
+    const begin = () => identity.start({ provider: 'stub', mode: 'login', mobileChallenge })
+    const finish = ({ location, binding }) => identity.finish('stub', {
+      state: new URL(location).searchParams.get('state'), code: 'alice',
+    }, binding)
+    const issue = async () => new URL((await finish(await begin())).location).searchParams.get('code')
+    const redeemed = await identity.exchangeMobileCode(await issue(), verifier)
+    const pending = await issue()
+    const inProgress = await begin()
+    assert.equal((await notify('invalid')).status, 400)
+    assert.equal((await notify('unavailable')).status, 503)
+    assert.equal((await notify('ignore')).status, 200)
+    assert.equal((await notify('revoked:alice:' + Date.now(), { provider: 'stub' })).status, 400)
+    assert.equal((await me(alice)).status, 200)
+
+    const when = Date.now()
+    const event = 'revoked:alice:' + when
+    assert.equal((await notify(event)).status, 200)
+    for (const cookie of [alice, otherDevice, 'folio_session=' + redeemed.secret]) {
+      assert.equal((await me(cookie)).status, 401)
+    }
+    assert.equal((await me(otherPerson)).status, 200)
+    assert.equal((await me(linked)).status, 200)
+    await assert.rejects(identity.exchangeMobileCode(pending, verifier), { code: 'invalid_state' })
+    await assert.rejects(finish(inProgress), { code: 'invalid_state' })
+    const fresh = await login('alice')
+    assert.equal((await notify(event)).status, 200)
+    assert.equal((await notify('revoked:alice:' + (when - 1))).status, 200)
+    assert.equal((await (await me(fresh)).json()).id, original.id)
+    const accounts = await server.call('/api/v1/accounts', { headers: { cookie: fresh } })
+    assert.equal((await accounts.json()).items.length, 1)
+  } finally {
+    await server.close()
   }
 })

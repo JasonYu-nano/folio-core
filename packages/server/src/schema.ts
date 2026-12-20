@@ -15,6 +15,8 @@ export const tables = {
   grants: 'core__grants',
   identities: 'core__identities',
   sessions: 'core__sessions',
+  mobileCodes: 'core__mobile_codes',
+  revocations: 'core__revocations',
   loginStates: 'core__login_states',
   linkTickets: 'core__link_tickets',
   invites: 'core__invites',
@@ -84,5 +86,21 @@ export const coreMigrations: Migration[] = [{
     table(tables.invites, [text('id'), text('group_id'), text('digest'), text('created_by'), text('created_at'),
       text('expires_at'), text('used_at', true), text('used_by', true)],
       [unique('digest'), index('group_id')], [reference(['group_id'], tables.groups)]),
+  ],
+}, {
+  version: 3,
+  changes: [
+    table(tables.mobileCodes, [text('id'), text('user_id'), text('provider'), text('challenge'), text('expires_at')],
+      [index('expires_at')], [reference(['user_id'], tables.users)]),
+  ],
+}, {
+  version: 4,
+  changes: [
+    table(tables.revocations, [text('id'), text('revoked_at')], []),
+    ...[tables.sessions, tables.mobileCodes].flatMap((table): SchemaChange[] => [
+      { kind: 'addColumn', table, column: text('login_key', true) },
+      { kind: 'addColumn', table, column: text('login_started_at', true) },
+      { kind: 'createIndex', table, index: index('login_key', 'login_started_at') },
+    ]),
   ],
 }]

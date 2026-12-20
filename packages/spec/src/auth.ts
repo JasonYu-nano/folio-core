@@ -23,7 +23,7 @@ export const sessionRecord = z.strictObject({
 export const linkTicketRecord = z.strictObject({ url: z.string(), expiresAt: timestamp })
 
 function authOperation<I extends z.ZodObject, O extends z.ZodType>(
-  method: 'GET' | 'POST' | 'DELETE',
+  method: 'GET' | 'POST' | 'PATCH' | 'DELETE',
   path: string,
   auth: 'public' | 'user',
   input: I,
@@ -35,7 +35,13 @@ function authOperation<I extends z.ZodObject, O extends z.ZodType>(
 // 只走 HTTP，不进 MCP：Agent 不该管理自己的登录方式和会话
 export const authOperations = {
   list_providers: authOperation('GET', '/auth/providers', 'public', empty, list(providerRecord)),
+  provider_notification: authOperation('POST', '/auth/{provider}/notifications', 'public',
+    z.strictObject({ provider: providerId, payload: z.string().min(1).max(16384) }), empty),
+  exchange_mobile_code: authOperation('POST', '/auth/mobile/exchange', 'public',
+    z.strictObject({ code: z.string().regex(/^[a-f0-9]{64}$/), verifier: z.string().regex(/^[a-f0-9]{64}$/) }), empty),
   get_me: authOperation('GET', '/auth/me', 'user', empty, meRecord),
+  update_me: authOperation('PATCH', '/auth/me', 'user',
+    z.strictObject({ name: z.string().trim().min(1).max(128).regex(/^[^\p{Cc}]+$/u) }), meRecord),
   list_identities: authOperation('GET', '/auth/identities', 'user', empty, list(identityRecord)),
   delete_identity: authOperation('DELETE', '/auth/identities/{identityId}', 'user',
     z.strictObject({ identityId: id }), z.strictObject({ id })),
@@ -57,6 +63,7 @@ export const authRedirects = {
     path: '/auth/{provider}/start',
     input: z.strictObject({
       provider: providerId,
+      mobileChallenge: z.string().regex(/^[a-f0-9]{64}$/).optional(),
       mode: z.enum(['login', 'link']).default('login'),
       ticket: z.string().regex(/^[a-f0-9]{64}$/).optional(),
       returnTo: returnTo.optional(),

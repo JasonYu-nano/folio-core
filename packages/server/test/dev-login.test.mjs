@@ -1,4 +1,5 @@
 ﻿import assert from 'node:assert/strict'
+import { createHash, randomBytes } from 'node:crypto'
 import { execFile } from 'node:child_process'
 import { mkdtemp, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
@@ -24,6 +25,7 @@ owner: owner
 auth:
   tokensFile: ./data/tokens.json
   registration: ${registration}
+  mobileCallback: 'org.example.client://login/complete'
   providers:
     dev:
       package: '${devPlugin}'
@@ -92,6 +94,40 @@ test('开发登录：不经第三方走完整条 OAuth 链路，拿到浏览器�
       body: JSON.stringify({ name: '测试卡' }),
     })
     assert.equal(write.status, 201)
+  } finally {
+    await running.close()
+    await cleanup()
+  }
+})
+
+test('移动登录：回调只发一次性授权码，校验 verifier 后才签发会话', async () => {
+  const { file, cleanup } = await workspace()
+  const running = await start(file)
+  try {
+    const verifier = randomBytes(32).toString('hex')
+    const challenge = createHash('sha256').update(verifier).digest('hex')
+    const { call, finished } = await devLogin(running, '?mobileChallenge=' + challenge)
+    const callback = new URL(finished.headers.get('location'))
+    assert.equal(callback.protocol + '//' + callback.host + callback.pathname, 'org.example.client://login/complete')
+    assert.equal(callback.searchParams.get('state'), challenge)
+    assert.equal(setCookie(finished, 'folio_session'), undefined)
+    const code = callback.searchParams.get('code')
+    assert.match(code, /^[a-f0-9]{64}$/)
+    const exchange = (proof, origin = 'http://localhost') => call('/api/v1/auth/mobile/exchange', {
+      method: 'POST', headers: { origin, 'content-type': 'application/json' },
+      body: JSON.stringify({ code, verifier: proof }),
+    })
+    assert.equal((await exchange(verifier, 'https://example.org')).status, 403)
+    assert.equal((await exchange('0'.repeat(64))).status, 400)
+    const responses = await Promise.all([exchange(verifier), exchange(verifier)])
+    assert.deepEqual(responses.map(r => r.status).sort(), [200, 400])
+    const cookie = setCookie(responses.find(r => r.ok), 'folio_session')
+    const me = await call('/api/v1/auth/me', { headers: { cookie } })
+    assert.equal((await me.json()).name, 'Alice')
+    assert.equal((await call('/api/v1/auth/logout', {
+      method: 'POST', headers: { cookie, origin: 'http://localhost' },
+    })).status, 200)
+    assert.equal((await call('/api/v1/auth/me', { headers: { cookie } })).status, 401)
   } finally {
     await running.close()
     await cleanup()

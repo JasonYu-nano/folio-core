@@ -168,10 +168,13 @@ export interface IdentityProfile {
 }
 export interface IdentityProvider {
   // form_post：提供方从它的域名跨站 POST 回调（如 Apple 请求 name/email 时），内核据此放宽绑定 Cookie 的 SameSite
-  responseMode?: 'query' | 'form_post'
+  // native：仅允许带 mobileChallenge 的原生登录，凭据只经 POST 表单返回
+  responseMode?: 'query' | 'form_post' | 'native'
   authorizationUrl(request: AuthorizeRequest): string | Promise<string>
   // 用户拒绝授权时抛出 code 为 'access_denied' 的错误，其他失败直接抛
   exchange(request: CallbackRequest): Promise<IdentityProfile>
+  // 验证提供方签名后返回被撤销的身份和时间（Unix 毫秒）。其他合法事件返回 null。
+  verifyNotification?(payload: string): Promise<{ subject: string; revokedAt: number } | null>
 }
 export interface IdentityPlugin {
   open(config: Record<string, unknown>, context: IdentityContext): IdentityProvider | Promise<IdentityProvider>
