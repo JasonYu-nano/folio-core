@@ -70,10 +70,10 @@ test('api：字段语法、--json、--schema，写操作以 cli 身份进审计'
     const schema = await cli.json('api', 'put_valuation', '--schema')
     assert.ok(schema.required.includes('amountMinor'))
 
-    const account = await cli.json('api', 'create_account', 'name=工资卡', 'currency=CNY')
+    const account = await cli.json('api', 'create_account', 'name=工资卡')
     assert.equal(account.name, '工资卡')
     assert.equal(Object.hasOwn(account, 'category'), false)
-    await cli.json('api', 'create_asset', 'accountId=' + account.id, 'name=工资卡', 'category=liquid')
+    await cli.json('api', 'create_asset', 'accountId=' + account.id, 'name=工资卡', 'category=liquid', 'currency=CNY')
     const assets = await cli.json('api', 'list_assets', 'accountId=' + account.id, 'limit:=5')
     const assetId = assets.items[0].id
     assert.equal(assets.items[0].category, 'liquid')
@@ -90,7 +90,7 @@ test('api：字段语法、--json、--schema，写操作以 cli 身份进审计'
     assert.equal(piped.status, 0, piped.stderr)
     assert.equal(JSON.parse(piped.stdout).items[0].amountMinor, '2')
 
-    const invalid = await cli.fails('api', 'create_account', 'name=x', 'currency=rmb')
+    const invalid = await cli.fails('api', 'create_asset', 'accountId=' + account.id, 'name=x', 'category=liquid', 'currency=rmb')
     assert.equal(invalid.code, 1)
     assert.equal(JSON.parse(invalid.stderr).error.code, 'invalid_input')
     assert.equal((await cli.fails('api', 'drop_everything')).code, 2)
@@ -259,7 +259,7 @@ test('功能插件：启停受依赖约束，api 能列出和调用插件操作�
     assert.ok(names.includes('notes-extra__ping'), 'the CLI can reach http-only plugin operations too')
     assert.equal((await cli.json('api', 'notes__add_note', '--schema')).required.includes('body'), true)
 
-    const account = await cli.json('api', 'create_account', 'name=卡', 'currency=CNY')
+    const account = await cli.json('api', 'create_account', 'name=卡')
     const note = await cli.json('api', 'notes__add_note', 'accountId=' + account.id, 'body=命令行')
     assert.equal(note.accountName, '卡')
     assert.equal((await cli.json('api', 'notes__list_notes', 'limit:=5')).items[0].body, '命令行')

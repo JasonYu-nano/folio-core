@@ -1,7 +1,7 @@
 ﻿import { randomBytes } from 'node:crypto'
 import type { StorageSession } from '@folio-ledger/plugin-sdk'
 import type { Principal } from '@folio-ledger/spec'
-import { loadAccount } from './accounts.js'
+import { createAccount, loadAccount } from './accounts.js'
 import { conflict, FolioError, forbidden, missing } from './errors.js'
 import { tables } from './schema.js'
 import { digestOf } from './session.js'
@@ -77,6 +77,7 @@ export async function createGroup(
   const createdAt = new Date().toISOString()
   await session.insert(tables.groups, { id, name, created_at: createdAt, deleted_at: null })
   await session.insert(tables.members, { group_id: id, user_id: principal.userId, role: 'admin' })
+  await createAccount(session, principal, { name: '公共账户', groupId: id, createdAt })
   return { id, name, role: 'admin', createdAt }
 }
 
@@ -114,6 +115,8 @@ export async function addMemberDirect(session: StorageSession, groupId: string, 
 }
 
 const day = 24 * 60 * 60 * 1000
+// 32 个字符，每位 5 比特，避开 0/O 和 1/I。
+const alphabet = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789'
 
 export async function createInvite(
   session: StorageSession, principal: Principal, groupId: string, expiresInDays: number,
@@ -122,7 +125,7 @@ export async function createInvite(
   if (!await selectOne(session, tables.groups, { id: groupId, deleted_at: null })) {
     throw missing('Group')
   }
-  const code = 'fgi_' + randomBytes(18).toString('base64url')
+  const code = Array.from(randomBytes(16), byte => alphabet[byte & 31]).join('')
   const now = Date.now()
   const expiresAt = new Date(now + expiresInDays * day).toISOString()
   await session.insert(tables.invites, {
@@ -133,18 +136,40 @@ export async function createInvite(
 }
 
 // 一次性：用过、过期、群组已解散都作废；查不到和用过返回同一个错误，不让人试探码是否存在过
-export async function joinGroup(session: StorageSession, principal: Principal, code: string): Promise<Group> {
+async function checkGroupInvite(session: StorageSession, principal: Principal, code: string) {
   const invite = await selectOne(session, tables.invites, { digest: digestOf(code) })
   const group = invite && await selectOne(session, tables.groups, { id: invite.group_id as string, deleted_at: null })
-  if (!invite || !group || invite.used_at !== null || Date.parse(invite.expires_at as string) <= Date.now()) {
+  if (!invite || !group || invite.used_at !== null || Date.parse(invite.expires_at as string) <= Date.now()
+      || (await membership(session, group.id as string, invite.created_by as string))?.role !== 'admin') {
     throw new FolioError(400, 'invalid_invite', 'Invite code is invalid, used or expired')
   }
   if (await membership(session, group.id as string, principal.userId)) {
     throw conflict('You are already a member of this group')
   }
+  return { invite, group }
+}
+
+export async function previewGroupInvite(session: StorageSession, principal: Principal, code: string) {
+  const { group } = await checkGroupInvite(session, principal, code)
+  return { name: group.name as string }
+}
+
+export async function joinGroup(session: StorageSession, principal: Principal, code: string): Promise<Group> {
+  const { invite, group } = await checkGroupInvite(session, principal, code)
+  const claimed = await session.update(tables.invites, { id: invite.id as string, used_at: null },
+    { used_at: new Date().toISOString(), used_by: principal.userId })
+  if (!claimed) throw new FolioError(400, 'invalid_invite', 'Invite code is invalid, used or expired')
   await session.insert(tables.members, { group_id: group.id as string, user_id: principal.userId, role: 'member' })
-  await session.update(tables.invites, { id: invite.id as string }, { used_at: new Date().toISOString(), used_by: principal.userId })
   return { id: group.id as string, name: group.name as string, role: 'member', createdAt: group.created_at as string }
+}
+
+async function detachMember(session: StorageSession, groupId: string, userId: string) {
+  // 再次加入时从仅余额开始，不继承上次分享个人历史的选择。
+  const personal = await session.select(tables.accounts, { where: { owner_type: 'user', owner_id: userId } })
+  if (personal.length) await session.delete(tables.grants, {
+    group_id: groupId, account_id: { in: personal.map(account => account.id as string) },
+  })
+  await session.delete(tables.members, { group_id: groupId, user_id: userId })
 }
 
 // 管理员不能直接退出，必须先转让，否则群组会变成无主
@@ -159,7 +184,7 @@ export async function removeMember(
   if (member.role === 'admin') {
     throw conflict('Transfer admin before removing the administrator')
   }
-  await session.delete(tables.members, { group_id: groupId, user_id: userId })
+  await detachMember(session, groupId, userId)
 }
 
 export async function leaveGroup(
@@ -172,7 +197,7 @@ export async function leaveGroup(
   if (member.role === 'admin') {
     throw conflict('Transfer admin before leaving the group')
   }
-  await session.delete(tables.members, { group_id: groupId, user_id: principal.userId })
+  await detachMember(session, groupId, principal.userId)
 }
 
 export async function transferAdmin(
@@ -212,6 +237,9 @@ export async function putGrant(
   // 私人账户只能被看，不能被别人记账；write 只给群组拥有的公共账户
   if (capability === 'write' && account.ownerType === 'user') {
     throw conflict('Private accounts can only be shared with balance:read or history:read')
+  }
+  if (account.ownerType === 'group' && account.ownerId !== groupId) {
+    throw conflict('A public account belongs to its own group only')
   }
   const group = await selectOne(session, tables.groups, { id: groupId, deleted_at: null })
   if (!group) {

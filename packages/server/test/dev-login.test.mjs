@@ -75,10 +75,21 @@ test('开发登录：不经第三方走完整条 OAuth 链路，拿到浏览器�
     assert.equal(me.name, 'Alice')
     assert.equal(me.method, 'session')
 
+    const accounts = async () => (await (await call('/api/v1/accounts', { headers: { cookie } })).json()).items
+    const initial = await accounts()
+    assert.equal(initial.length, 1)
+    const [account] = initial
+    assert.equal(account.ownerType, 'user')
+    assert.equal(account.ownerId, me.id)
+    assert.equal(account.name, '默认账户')
+    assert.equal(Object.hasOwn(account, 'currency'), false)
+    await devLogin(running)
+    assert.deepEqual(await accounts(), initial, '重复登录不重复建账')
+
     // 会话凭据走完整的 CSRF 规则
     const write = await call('/api/v1/accounts', {
       method: 'POST', headers: { cookie, origin: 'http://localhost', 'content-type': 'application/json' },
-      body: JSON.stringify({ name: '测试卡', currency: 'CNY' }),
+      body: JSON.stringify({ name: '测试卡' }),
     })
     assert.equal(write.status, 201)
   } finally {

@@ -85,7 +85,6 @@ export const ownerType = z.enum(['user', 'group'])
 
 export const accountRecord = z.strictObject({
   id, ownerType, ownerId: id, name: label,
-  currency: currencyCode,
   archived: z.boolean(), deleted: z.boolean(), version: z.number().int().min(1),
   createdAt: timestamp, updatedAt: timestamp,
   access,
@@ -113,7 +112,7 @@ export const grantRecord = z.strictObject({
   capability: z.enum(['balance:read', 'history:read', 'write']),
 })
 // 邀请码只在创建时返回一次，库里只存摘要
-export const inviteCode = z.string().regex(/^fgi_[A-Za-z0-9_-]{24}$/)
+export const inviteCode = z.string().regex(/^[A-HJ-NP-Z2-9]{16}$/)
 export const inviteRecord = z.strictObject({ code: inviteCode, groupId: id, expiresAt: timestamp })
 
 // 总览里的单条资金。valued：有不晚于 through 的估值；unvalued：没有；restricted：只有 balance:read 却要看过去的值
@@ -162,7 +161,7 @@ export const operations = {
   list_accounts: operation('GET', '/accounts', 'balance:read',
     z.strictObject({ ...page, deleted: flag.optional() }), list(accountRecord)),
   create_account: operation('POST', '/accounts', 'manage',
-    z.strictObject({ name: label, currency, groupId: id.optional(), createdAt: timestamp.optional() }),
+    z.strictObject({ name: label, groupId: id.optional(), createdAt: timestamp.optional() }),
     accountRecord),
   get_account: operation('GET', '/accounts/{accountId}', 'balance:read', z.strictObject(account), accountRecord),
   update_account: operation('PATCH', '/accounts/{accountId}', 'manage',
@@ -173,8 +172,8 @@ export const operations = {
   restore_account: operation('POST', '/accounts/{accountId}/restore', 'manage', z.strictObject(account), accountRecord),
 
   list_assets: operation('GET', '/accounts/{accountId}/assets', 'balance:read', z.strictObject({ ...account, ...page }), list(assetRecord)),
-  create_asset: operation('POST', '/accounts/{accountId}/assets', 'manage',
-    z.strictObject({ ...account, name: label, currency: currency.optional(), code: code.optional(), category: assetCategory, createdAt: timestamp.optional() }), assetRecord),
+  create_asset: operation('POST', '/accounts/{accountId}/assets', 'write',
+    z.strictObject({ ...account, name: label, currency, code: code.optional(), category: assetCategory, createdAt: timestamp.optional() }), assetRecord),
   get_asset: operation('GET', '/accounts/{accountId}/assets/{assetId}', 'balance:read', z.strictObject(asset), assetRecord),
   update_asset: operation('PATCH', '/accounts/{accountId}/assets/{assetId}', 'manage',
     z.strictObject({ ...asset, name: label.optional(), currency: currency.optional(), code: code.nullable().optional(), category: assetCategory.optional() }), assetRecord),
@@ -201,6 +200,8 @@ export const operations = {
   create_invite: operation('POST', '/groups/{groupId}/invites', 'manage',
     z.strictObject({ ...group, expiresInDays: z.number().int().min(1).max(30).default(7) }), inviteRecord),
   join_group: operation('POST', '/groups/join', 'balance:read', z.strictObject({ code: inviteCode }), groupRecord),
+  preview_group_invite: operation('POST', '/groups/invites/preview', 'balance:read',
+    z.strictObject({ code: inviteCode }), z.strictObject({ name: label })),
   remove_member: operation('DELETE', '/groups/{groupId}/members/{userId}', 'manage',
     z.strictObject({ ...group, userId: id }), resultId),
   leave_group: operation('POST', '/groups/{groupId}/leave', 'balance:read', z.strictObject(group), empty),
@@ -219,10 +220,10 @@ export type Operation = keyof typeof operations
 
 // 给 Agent 看的工具说明，也写进 OpenAPI 的 summary；Record 保证每个操作都有
 export const descriptions: Record<Operation, string> = {
-  get_overview: 'Net worth in one call: every asset\'s latest value and a total per currency. Defaults to the caller\'s own accounts; pass groupId for a group\'s shared and public accounts. Totals are never converted across currencies (minorUnits tells how many decimal places amountMinor has). Liabilities are negative values. Archived accounts are left out unless includeArchived is true; `through` looks at a past date.',
+  get_overview: 'Net worth in one call: every asset\'s latest value and a total per currency. Defaults to the caller\'s own accounts. Pass groupId to include all members’ private accounts and the group’s public account. Totals are never converted across currencies (minorUnits tells how many decimal places amountMinor has). Liabilities are negative values. Archived accounts are left out unless includeArchived is true; `through` looks at a past date.',
   search_assets: 'Find assets by name or ticker code across all accounts the caller can see.',
-  list_accounts: 'List accounts the caller can see: their own, group accounts they administer, and accounts shared with their groups. deleted=true lists soft-deleted accounts the caller can restore.',
-  create_account: 'Create an account. The account starts empty; assets are created separately with their own required category. createdAt may be supplied for imports. Pass groupId to create a public account owned by a group (group admins only). currency must be an ISO 4217 code.',
+  list_accounts: 'List visible accounts including group members’ private accounts and the public account of each group. deleted=true lists restorable accounts.',
+  create_account: 'Create an account. The account starts empty; assets are created separately with their own required category and currency. createdAt may be supplied for imports. Groups already have one public account. Creating another is rejected.',
   get_account: 'Get one account, including the caller\'s effective access level on it.',
   update_account: 'Rename an account. Requires manage access.',
   archive_account: 'Archive an account. Its history stays readable. Requires manage access.',
@@ -230,7 +231,7 @@ export const descriptions: Record<Operation, string> = {
   delete_account: 'Soft-delete an account so it is no longer visible. It can be restored with restore_account.',
   restore_account: 'Restore a soft-deleted account. Only its owner can, and accounts of a dissolved group cannot be restored.',
   list_assets: 'List the assets (holdings, balances) inside an account.',
-  create_asset: 'Add an asset to an account, e.g. a stock with its ticker code. Category is required: liquid, investment, fixed or liability. Currency defaults to the account currency. createdAt may be supplied for imports.',
+  create_asset: 'Add an asset to an account, e.g. a stock with its ticker code. Category is required: liquid, investment, fixed or liability. Currency is required and must be an ISO 4217 code. createdAt may be supplied for imports.',
   get_asset: 'Get one asset.',
   update_asset: 'Update an asset\'s name, code, category, or currency. Changing currency reinterprets all valuations in the new currency and preserves their integer minor-unit amounts.',
   delete_asset: 'Soft-delete an asset. The account may be left empty.',
@@ -240,18 +241,19 @@ export const descriptions: Record<Operation, string> = {
   write_valuations: 'Record several valuations atomically, e.g. both sides of a transfer between two assets. All succeed or none do.',
   delete_valuation: 'Delete the valuation recorded for an asset on a date.',
   list_groups: 'List groups the caller belongs to and their role in each.',
-  create_group: 'Create a group. The caller becomes its administrator.',
+  create_group: 'Create a group and its public account. The caller becomes administrator.',
   get_group: 'Get one group the caller belongs to.',
   list_members: 'List the members of a group.',
-  create_invite: 'Create a one-time code that lets someone join the group with join_group. Admins only. The code is shown only once.',
-  join_group: 'Join a group with an invite code from create_invite.',
+  create_invite: 'Create a single-use, 16-character code for joining this group. Admins only. The code is shown only once.',
+  join_group: 'Join a group with a one-time code. Members see each other’s current assets and balances. Private history requires owner opt-in. The public account defaults to valuation write access including history.',
+  preview_group_invite: 'Verify a group invite and show its name without joining or sharing any assets.',
   remove_member: 'Remove a member from a group. Admins only; the administrator cannot be removed.',
   leave_group: 'Leave a group. The administrator must transfer the role first.',
   transfer_admin: 'Make another member the group administrator. Admins only.',
   dissolve_group: 'Dissolve a group and soft-delete the accounts it owns. Admins only.',
-  list_grants: 'List which groups can see an account and with what capability. Requires manage access.',
-  put_grant: 'Share an account with a group: balance:read (current value only), history:read (full history), or write (record valuations; group-owned accounts only). Replaces any existing grant for that group.',
-  delete_grant: 'Stop sharing an account with a group.',
+  list_grants: 'List explicit group permissions. Defaults are balance:read for members’ private accounts and write for the public account. Requires manage access.',
+  put_grant: 'Share an account with a group: balance:read (current value only), history:read (full history), or write (add assets and record valuations; group-owned accounts only). Replaces any existing grant for that group.',
+  delete_grant: 'Reset permission to the group default for a member’s private account or its own public account. Otherwise remove access.',
 }
 export type Input<K extends Operation> = z.output<typeof operations[K]['input']>
 export type Output<K extends Operation> = z.output<typeof operations[K]['output']>

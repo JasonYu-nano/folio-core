@@ -37,14 +37,14 @@ async function setup() {
 
 async function accountWithAsset(app, principal, input) {
   const account = await app.call('create_account', input, principal)
-  await app.call('create_asset', { accountId: account.id, name: input.name, category: 'liquid' }, principal)
+  await app.call('create_asset', { accountId: account.id, name: input.name, category: 'liquid', currency: 'CNY' }, principal)
   return account
 }
 
 test('账户创建不生成资产', async () => {
   const { app, principal, close } = await setup()
   try {
-    const account = await app.call('create_account', { name: '工资卡', currency: 'CNY' }, principal)
+    const account = await app.call('create_account', { name: '工资卡' }, principal)
     assert.equal(account.name, '工资卡')
     assert.equal(account.access, 'manage')
     assert.equal(account.archived, false)
@@ -64,18 +64,18 @@ test('资产类型必填且只能使用枚举，账户不保存分类', async ()
   const { app, storage, principal, close } = await setup()
   try {
     for (const category of ['liquid', 'investment', 'fixed', 'liability']) {
-      const account = await app.call('create_account', { name: category, currency: 'CNY' }, principal)
+      const account = await app.call('create_account', { name: category }, principal)
       assert.equal(Object.hasOwn(account, 'category'), false)
       assert.equal(Object.hasOwn(account, 'assetCategory'), false)
-      const added = await app.call('create_asset', { accountId: account.id, name: '第二项', category }, principal)
+      const added = await app.call('create_asset', { accountId: account.id, name: '第二项', currency: 'JPY', category }, principal)
       assert.equal(added.category, category)
       const path = { accountId: account.id, assetId: added.id }
 
       for (const value of [null, '', '股票']) {
         await assert.rejects(() => app.call('update_asset', { ...path, category: value }, principal), { code: 'invalid_input' })
       }
-      await assert.rejects(() => app.call('create_asset', { accountId: account.id, name: '缺失类型' }, principal), { code: 'invalid_input' })
-      await assert.rejects(() => app.call('create_asset', { accountId: account.id, name: '空类型', category: null }, principal), { code: 'invalid_input' })
+      await assert.rejects(() => app.call('create_asset', { accountId: account.id, name: '缺失类型', currency: 'EUR' }, principal), { code: 'invalid_input' })
+      await assert.rejects(() => app.call('create_asset', { accountId: account.id, name: '空类型', currency: 'USD', category: null }, principal), { code: 'invalid_input' })
       await assert.rejects(() => app.call('update_account', { accountId: account.id, category }, principal), { code: 'invalid_input' })
       await app.call('update_asset', { ...path, name: '更名' }, principal)
       assert.equal((await app.call('get_asset', path, principal)).category, category)
@@ -86,7 +86,7 @@ test('资产类型必填且只能使用枚举，账户不保存分类', async ()
       await assert.rejects(() => storage.transaction((data) => data.update('core__assets', { id: added.id }, { category: null })), /NOT NULL/)
     }
 
-    await assert.rejects(() => app.call('create_account', { name: '账户分类', currency: 'CNY', assetCategory: 'liquid', category: 'liquid' }, principal), { code: 'invalid_input' })
+    await assert.rejects(() => app.call('create_account', { name: '账户分类', assetCategory: 'liquid', category: 'liquid' }, principal), { code: 'invalid_input' })
     const overview = await app.call('get_overview', {}, principal)
     assert.ok(overview.accounts.every((account) => !Object.hasOwn(account, 'category')))
     assert.ok(overview.accounts.every((account) => account.assets.every((asset) => typeof asset.category === 'string')))
@@ -98,7 +98,7 @@ test('资产类型必填且只能使用枚举，账户不保存分类', async ()
 test('资产可更正币种并保留历史估值数值，省略币种时保留原币种', async () => {
   const { app, principal, close } = await setup()
   try {
-    const account = await accountWithAsset(app, principal, { name: '存款', currency: 'CNY' })
+    const account = await accountWithAsset(app, principal, { name: '存款' })
     const { items } = await app.call('list_assets', { accountId: account.id }, principal)
     const path = { accountId: account.id, assetId: items[0].id }
 
@@ -133,7 +133,7 @@ test('资产可更正币种并保留历史估值数值，省略币种时保留�
 test('估值同日覆盖，插件不覆盖手填', async () => {
   const { app, principal, close } = await setup()
   try {
-    const account = await accountWithAsset(app, principal, { name: '卡', currency: 'CNY' })
+    const account = await accountWithAsset(app, principal, { name: '卡' })
     const assets = await app.call('list_assets', { accountId: account.id }, principal)
     const assetId = assets.items[0].id
     const path = { accountId: account.id, assetId }
@@ -158,7 +158,7 @@ test('估值同日覆盖，插件不覆盖手填', async () => {
 test('当前价值取最近一条，且不晚于 through', async () => {
   const { app, principal, close } = await setup()
   try {
-    const account = await accountWithAsset(app, principal, { name: '卡', currency: 'CNY' })
+    const account = await accountWithAsset(app, principal, { name: '卡' })
     const assetId = (await app.call('list_assets', { accountId: account.id }, principal)).items[0].id
     const path = { accountId: account.id, assetId }
     await app.call('write_valuations', { items: [
@@ -178,8 +178,8 @@ test('当前价值取最近一条，且不晚于 through', async () => {
 test('批量估值原子提交，重复资产日期被拒', async () => {
   const { app, principal, close } = await setup()
   try {
-    const a = await accountWithAsset(app, principal, { name: 'A', currency: 'CNY' })
-    const b = await accountWithAsset(app, principal, { name: 'B', currency: 'CNY' })
+    const a = await accountWithAsset(app, principal, { name: 'A' })
+    const b = await accountWithAsset(app, principal, { name: 'B' })
     const assetA = (await app.call('list_assets', { accountId: a.id }, principal)).items[0].id
     const assetB = (await app.call('list_assets', { accountId: b.id }, principal)).items[0].id
 
@@ -198,7 +198,7 @@ test('批量估值原子提交，重复资产日期被拒', async () => {
   }
 })
 
-test('群组授权：组员按 grant 拿能力，管理员 manage', async () => {
+test('群组授权：公共账户默认可写估值，显式授权可降级，管理员 manage', async () => {
   const { app, users, principal, close } = await setup()
   try {
     const other = await users.create('家人')
@@ -207,12 +207,18 @@ test('群组授权：组员按 grant 拿能力，管理员 manage', async () => 
     await app.call('join_group', { code }, { userId: other.id, method: 'token', credentialId: null })
 
     // 公共账户 owner 是群组
-    const account = await accountWithAsset(app, principal, { name: '家庭公共', currency: 'CNY', groupId: group.id })
+    const publicAccounts = (await app.call('get_overview', { groupId: group.id }, principal)).accounts
+      .filter(account => account.ownerType === 'group')
+    assert.equal(publicAccounts.length, 1)
+    const [account] = publicAccounts
+    await assert.rejects(app.call('create_account', { name: '重复', groupId: group.id }, principal), { code: 'conflict' })
+    await assert.rejects(app.call('archive_account', { accountId: account.id }, principal), { code: 'conflict' })
+    await assert.rejects(app.call('delete_account', { accountId: account.id }, principal), { code: 'conflict' })
     assert.equal(account.ownerType, 'group')
     assert.equal(account.ownerId, group.id)
 
     const otherPrincipal = { userId: other.id, method: 'token', credentialId: '00000000-0000-4000-8000-0000000000aa' }
-    await assert.rejects(() => app.call('get_account', { accountId: account.id }, otherPrincipal), { code: 'forbidden' })
+    assert.equal((await app.call('get_account', { accountId: account.id }, otherPrincipal)).access, 'write')
 
     await app.call('put_grant', { accountId: account.id, groupId: group.id, capability: 'balance:read' }, principal)
     const seen = await app.call('get_account', { accountId: account.id }, otherPrincipal)
@@ -254,7 +260,7 @@ test('解散群组软删公共账户并清掉授权', async () => {
   const { app, principal, close } = await setup()
   try {
     const group = await app.call('create_group', { name: '家庭' }, principal)
-    const account = await accountWithAsset(app, principal, { name: '公共', currency: 'CNY', groupId: group.id })
+    const account = (await app.call('get_overview', { groupId: group.id }, principal)).accounts.find(a => a.ownerType === 'group')
     await app.call('dissolve_group', { groupId: group.id }, principal)
 
     await assert.rejects(() => app.call('get_account', { accountId: account.id }, principal), /not found/)
@@ -268,7 +274,7 @@ test('解散群组软删公共账户并清掉授权', async () => {
 test('允许删除账户最后一项资产', async () => {
   const { app, principal, close } = await setup()
   try {
-    const account = await accountWithAsset(app, principal, { name: '卡', currency: 'CNY' })
+    const account = await accountWithAsset(app, principal, { name: '卡' })
     const assets = await app.call('list_assets', { accountId: account.id }, principal)
     await app.call('delete_asset', { accountId: account.id, assetId: assets.items[0].id }, principal)
     assert.deepEqual((await app.call('list_assets', { accountId: account.id }, principal)).items, [])
@@ -281,11 +287,11 @@ test('允许删除账户最后一项资产', async () => {
 test('账户软删后不可见，乐观锁拦并发改', async () => {
   const { app, principal, close } = await setup()
   try {
-    const account = await accountWithAsset(app, principal, { name: '卡', currency: 'CNY' })
+    const account = await accountWithAsset(app, principal, { name: '卡' })
     await app.call('delete_account', { accountId: account.id }, principal)
     await assert.rejects(() => app.call('get_account', { accountId: account.id }, principal), /not found/)
 
-    const second = await accountWithAsset(app, principal, { name: '卡2', currency: 'CNY' })
+    const second = await accountWithAsset(app, principal, { name: '卡2' })
     const renamed = await app.call('update_account', { accountId: second.id, name: '改名' }, principal)
     assert.equal(renamed.version, 2)
     assert.equal(renamed.name, '改名')
@@ -298,11 +304,11 @@ test('导入可指定账户、资产、估值时间，单条与批量接口一�
   const { app, principal, close } = await setup()
   try {
     const account = await app.call('create_account', {
-      name: '历史账户', currency: 'CNY', createdAt: '2020-01-01T08:00:00+08:00',
+      name: '历史账户', createdAt: '2020-01-01T08:00:00+08:00',
     }, principal)
     assert.equal(account.createdAt, '2020-01-01T00:00:00.000Z')
     const asset = await app.call('create_asset', {
-      accountId: account.id, name: '历史资产', category: 'investment', createdAt: '2020-02-01T01:02:03Z',
+      accountId: account.id, name: '历史资产', currency: 'USD', category: 'investment', createdAt: '2020-02-01T01:02:03Z',
     }, principal)
     assert.equal(asset.createdAt, '2020-02-01T01:02:03.000Z')
     const path = { accountId: account.id, assetId: asset.id }
@@ -327,8 +333,8 @@ test('导入可指定账户、资产、估值时间，单条与批量接口一�
     assert.equal(replaced.effectiveAt, first.effectiveAt)
 
     for (const createdAt of ['invalid', '2020-02-30T00:00:00Z', '2020-01-01T12:00:00']) {
-      await assert.rejects(() => app.call('create_account', { name: '错误时间', currency: 'CNY', createdAt }, principal), { code: 'invalid_input' })
-      await assert.rejects(() => app.call('create_asset', { accountId: account.id, name: '错误时间', category: 'liquid', createdAt }, principal), { code: 'invalid_input' })
+      await assert.rejects(() => app.call('create_account', { name: '错误时间', createdAt }, principal), { code: 'invalid_input' })
+      await assert.rejects(() => app.call('create_asset', { accountId: account.id, name: '错误时间', currency: 'USD', category: 'liquid', createdAt }, principal), { code: 'invalid_input' })
     }
     await assert.rejects(() => app.call('put_valuation', {
       ...path, date: '2020-04-01', amountMinor: '1', recordedAt: 'invalid',
@@ -339,4 +345,23 @@ test('导入可指定账户、资产、估值时间，单条与批量接口一�
   } finally {
     await close()
   }
+})
+
+test('账户无币种，创建资产必须显式提供有效币种，同一账户支持多币种', async () => {
+  const { app, storage, principal, close } = await setup()
+  try {
+    const account = await app.call('create_account', { name: '跨币种' }, principal)
+    assert.equal(Object.hasOwn(account, 'currency'), false)
+    const [stored] = await storage.transaction(db => db.select('core__accounts', { where: { id: account.id } }))
+    assert.equal(Object.hasOwn(stored, 'currency'), false)
+    await assert.rejects(app.call('create_account', { name: 'x', currency: 'USD' }, principal), { code: 'invalid_input' })
+    const input = { accountId: account.id, name: '资产', category: 'liquid' }
+    for (const invalid of [{}, { currency: null }, { currency: '' }, { currency: 'zzz' }]) {
+      await assert.rejects(app.call('create_asset', { ...input, ...invalid }, principal), { code: 'invalid_input' })
+    }
+    for (const currency of ['JPY', 'EUR']) {
+      const asset = await app.call('create_asset', { ...input, currency }, principal)
+      assert.equal(asset.currency, currency)
+    }
+  } finally { await close() }
 })

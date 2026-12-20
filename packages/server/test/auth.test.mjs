@@ -222,14 +222,14 @@ test('CSRF：会话凭据的写请求必须带 Origin，GET 不受影响', async
 
     const noOrigin = await server.call('/api/v1/accounts', {
       method: 'POST', headers: { cookie, 'content-type': 'application/json' },
-      body: JSON.stringify({ name: 'x', currency: 'CNY' }),
+      body: JSON.stringify({ name: 'x' }),
     })
     assert.equal(noOrigin.status, 403)
     assert.equal((await noOrigin.json()).error.code, 'invalid_origin')
 
     const sameSite = await server.call('/api/v1/accounts', {
       method: 'POST', headers: { cookie, origin: site, 'content-type': 'application/json' },
-      body: JSON.stringify({ name: 'x', currency: 'CNY' }),
+      body: JSON.stringify({ name: 'x' }),
     })
     assert.equal(sameSite.status, 201)
     assert.equal((await server.call('/api/v1/accounts', { headers: { cookie } })).status, 200)
@@ -237,7 +237,7 @@ test('CSRF：会话凭据的写请求必须带 Origin，GET 不受影响', async
     // Bearer 不会被浏览器自动带上，写请求无需 Origin
     const viaToken = await server.call('/api/v1/accounts', {
       method: 'POST', headers: { ...bearer(server.token), 'content-type': 'application/json' },
-      body: JSON.stringify({ name: 'y', currency: 'CNY' }),
+      body: JSON.stringify({ name: 'y' }),
     })
     assert.equal(viaToken.status, 201)
   } finally {
@@ -377,7 +377,7 @@ test('审计：成功写操作与越权尝试都有记录', async () => {
   try {
     await server.call('/api/v1/accounts', {
       method: 'POST', headers: { ...bearer(server.token), 'content-type': 'application/json' },
-      body: JSON.stringify({ name: '卡', currency: 'CNY' }),
+      body: JSON.stringify({ name: '卡' }),
     })
     const other = await server.service.users.create('other')
     const otherToken = (await server.service.tokens.create({ userId: other.id, name: 'o', expiresAt: null })).token

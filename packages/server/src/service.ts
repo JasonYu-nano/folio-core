@@ -9,7 +9,7 @@ import { IdentityService, loadProviders } from './identity.js'
 import { loadPlugin } from './plugins.js'
 import { coreMigrations } from './schema.js'
 import { Authenticator } from './session.js'
-import { createUser, ensureOwner, listUsers } from './users.js'
+import { registerUser, ensureOwner, listUsers } from './users.js'
 
 // 存储插件按 storage.plugin 动态加载，内核不硬编具体驱动
 async function openStorage(config: Config): Promise<Storage> {
@@ -49,7 +49,7 @@ export async function createService(configFile: string) {
   }
   const users = {
     list: () => storage.transaction((session) => listUsers(session)),
-    create: (name: string) => storage.transaction((session) => createUser(session, name)),
+    create: (name: string) => storage.transaction((session) => registerUser(session, name)),
   }
   return {
     config, storage, tokens, users, cookies, app, features,

@@ -64,13 +64,13 @@ test('HTTP：工具与 API 操作一一对应，带说明、注解和输出 sche
     const create = tools.find((tool) => tool.name === 'create_account')
     assert.match(create.description, /starts empty/)
     assert.equal(create.annotations.readOnlyHint, false)
-    assert.deepEqual(create.inputSchema.required.sort(), ['currency', 'name'])
+    assert.deepEqual(create.inputSchema.required.sort(), ['name'])
     assert.equal(tools.find((tool) => tool.name === 'delete_account').annotations.destructiveHint, true)
     assert.equal(tools.find((tool) => tool.name === 'get_value').annotations.readOnlyHint, true)
     assert.ok(tools.every((tool) => tool.outputSchema?.type === 'object'))
 
     // SDK 客户端会按 outputSchema 校验 structuredContent，这一步也在验证 schema 生成没问题
-    const created = await client.callTool({ name: 'create_account', arguments: { name: '工资卡', currency: 'CNY' } })
+    const created = await client.callTool({ name: 'create_account', arguments: { name: '工资卡' } })
     assert.equal(created.isError, undefined)
     assert.equal(created.structuredContent.name, '工资卡')
     assert.deepEqual(JSON.parse(text(created)), created.structuredContent)
@@ -78,7 +78,7 @@ test('HTTP：工具与 API 操作一一对应，带说明、注解和输出 sche
     const accountId = created.structuredContent.id
     const empty = await client.callTool({ name: 'list_assets', arguments: { accountId } })
     assert.deepEqual(empty.structuredContent.items, [])
-    await client.callTool({ name: 'create_asset', arguments: { accountId, name: '工资卡', category: 'liquid' } })
+    await client.callTool({ name: 'create_asset', arguments: { accountId, name: '工资卡', category: 'liquid', currency: 'CNY' } })
     const assets = await client.callTool({ name: 'list_assets', arguments: { accountId } })
     const assetId = assets.structuredContent.items[0].id
     await client.callTool({ name: 'put_valuation', arguments: { accountId, assetId, date: '2026-11-27', amountMinor: '500000' } })
@@ -86,7 +86,7 @@ test('HTTP：工具与 API 操作一一对应，带说明、注解和输出 sche
     assert.equal(value.structuredContent.amountMinor, '500000')
     assert.equal(value.structuredContent.currency, 'CNY')
 
-    const bad = await client.callTool({ name: 'create_account', arguments: { name: 'x', currency: 'rmb' } })
+    const bad = await client.callTool({ name: 'create_asset', arguments: { accountId, category: 'liquid', name: 'x', currency: 'rmb' } })
     assert.equal(bad.isError, true)
     assert.match(text(bad), /^invalid_input: currency/)
     const missing = await client.callTool({ name: 'get_account', arguments: { accountId: '00000000-0000-4000-8000-000000000000' } })
@@ -102,7 +102,7 @@ test('只读 Token：只看得到读工具，直接调写工具也被拒，HTTP 
   const server = await boot()
   try {
     const writer = await connect(server.url, await server.issue())
-    const account = (await writer.callTool({ name: 'create_account', arguments: { name: '卡', currency: 'CNY' } })).structuredContent
+    const account = (await writer.callTool({ name: 'create_account', arguments: { name: '卡' } })).structuredContent
     await writer.close()
 
     const readOnly = await server.issue(true)
@@ -118,7 +118,7 @@ test('只读 Token：只看得到读工具，直接调写工具也被拒，HTTP 
 
     const viaHttp = await fetch(server.url + '/api/v1/accounts', {
       method: 'POST', headers: { authorization: 'Bearer ' + readOnly, 'content-type': 'application/json' },
-      body: JSON.stringify({ name: 'y', currency: 'CNY' }),
+      body: JSON.stringify({ name: 'y' }),
     })
     assert.equal(viaHttp.status, 403)
     const ticket = await fetch(server.url + '/api/v1/auth/dev/link-ticket', {
@@ -189,8 +189,8 @@ test('folio mcp：stdio 本机模式与 HTTP 走同一套工具和权限', async
     const client = new Client({ name: 'desktop', version: '0' })
     await client.connect(stdio(['mcp'], { FOLIO_CONFIG: server.file, FOLIO_TOKEN: token }))
     assert.equal((await client.listTools()).tools.length, total)
-    const created = await client.callTool({ name: 'create_account', arguments: { name: '本机', currency: 'USD' } })
-    assert.equal(created.structuredContent.currency, 'USD')
+    const created = await client.callTool({ name: 'create_account', arguments: { name: '本机' } })
+    assert.equal(Object.hasOwn(created.structuredContent, 'currency'), false)
     await client.close()
 
     const limited = new Client({ name: 'desktop', version: '0' })
@@ -210,7 +210,7 @@ test('folio mcp --url：把 stdio 桥接到远端 /mcp，远端失败时回错�
   try {
     const client = new Client({ name: 'desktop', version: '0' })
     await client.connect(stdio(['mcp', '--url', server.url], { FOLIO_TOKEN: await server.issue() }))
-    const created = await client.callTool({ name: 'create_account', arguments: { name: '远端', currency: 'CNY' } })
+    const created = await client.callTool({ name: 'create_account', arguments: { name: '远端' } })
     assert.equal(created.structuredContent.name, '远端')
     const listed = await fetch(server.url + '/api/v1/accounts', { headers: { authorization: 'Bearer ' + await server.issue() } })
     assert.equal((await listed.json()).items[0].name, '远端')

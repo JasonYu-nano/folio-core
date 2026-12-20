@@ -13,7 +13,7 @@ interface OverviewInput {
   includeArchived?: boolean
 }
 
-// 按范围取数，不按「看得到」取数：配偶共享到家庭群的私人账户你看得到，但它不是你的钱
+// 个人总览只算本人私有账户。组总览按成员关系汇总私有账户和公共账户。
 async function inScope(session: StorageSession, principal: Principal, groupId: string | undefined): Promise<VisibleAccount[]> {
   const visible = await visibleAccounts(session, principal)
   if (!groupId) {
@@ -24,8 +24,7 @@ async function inScope(session: StorageSession, principal: Principal, groupId: s
   if (!group) {
     throw missing('Group')
   }
-  return visible.filter(({ account, sharedWith }) =>
-    (account.ownerType === 'group' && account.ownerId === groupId) || sharedWith.includes(groupId))
+  return visible.filter(({ sharedWith }) => sharedWith.includes(groupId))
 }
 
 export async function getOverview(session: StorageSession, principal: Principal, input: OverviewInput) {

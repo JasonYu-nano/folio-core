@@ -29,8 +29,10 @@ async function setup() {
   const call = (operation, input, principal = me) => service.app.call(operation, input, principal)
   // 建账户并写一条估值，返回 { accountId, assetId }
   const holding = async (name, currency, amountMinor, principal = me, date = '2026-11-01', extra = {}) => {
-    const account = await call('create_account', { name, currency, ...extra }, principal)
-    const assetId = (await call('create_asset', { accountId: account.id, name, category: 'liquid' }, principal)).id
+    const account = extra.groupId
+      ? (await call('get_overview', { groupId: extra.groupId }, principal)).accounts.find(a => a.ownerType === 'group')
+      : await call('create_account', { name, ...extra }, principal)
+    const assetId = (await call('create_asset', { accountId: account.id, name, currency, category: 'liquid' }, principal)).id
     if (amountMinor !== null) {
       await call('put_valuation', { accountId: account.id, assetId, date, amountMinor }, principal)
     }
@@ -90,7 +92,7 @@ test('总览：按币种分别合计，负债为负数，没估值的单独计�
   }
 })
 
-test('总览范围：个人只算自己的；群组算公共账户和共享进来的；配偶共享来的不算进我的', async () => {
+test('家庭成员默认互见资产和余额，个人总览只算自己的，公共账户可写', async () => {
   const ctx = await setup()
   try {
     const group = await ctx.family()
@@ -98,20 +100,21 @@ test('总览范围：个人只算自己的；群组算公共账户和共享进�
     const theirs = await ctx.holding('配偶的卡', 'CNY', '300000', ctx.spouse)
     await ctx.call('put_grant', { accountId: theirs.accountId, groupId: group.id, capability: 'balance:read' }, ctx.spouse)
     await ctx.holding('家庭公共', 'CNY', '50000', ctx.me, '2026-11-01', { groupId: group.id })
-    const hidden = await ctx.holding('配偶未共享', 'CNY', '7', ctx.spouse)
+    const automatic = await ctx.holding('配偶新卡', 'CNY', '7', ctx.spouse)
 
     const mine = await ctx.call('get_overview', {})
     assert.deepEqual(mine.totals.map((total) => total.amountMinor), ['100000'])
 
     const household = await ctx.call('get_overview', { groupId: group.id })
     assert.deepEqual(household.scope, { type: 'group', groupId: group.id })
-    assert.deepEqual(household.accounts.map((account) => account.name).sort(), ['家庭公共', '配偶的卡'])
-    assert.equal(household.totals[0].amountMinor, '350000')
-    assert.equal(household.accounts.some((account) => account.id === hidden.accountId), false)
+    assert.deepEqual(household.accounts.map(a => a.name).sort(), ['公共账户', '我的卡', '配偶新卡', '配偶的卡', '默认账户'].sort())
+    assert.equal(household.totals[0].amountMinor, '450007')
+    assert.equal(household.accounts.find(a => a.id === automatic.accountId).access, 'balance:read')
 
-    // 配偶是普通成员：公共账户没有授权给群组时看不到，所以合计里也没有
     const spouseView = await ctx.call('get_overview', { groupId: group.id }, ctx.spouse)
-    assert.equal(spouseView.totals[0].amountMinor, '300000')
+    assert.equal(spouseView.totals[0].amountMinor, '450007')
+    assert.equal(spouseView.accounts.find(a => a.name === '公共账户').access, 'write')
+    assert.equal(spouseView.accounts.find(a => a.name === '我的卡').access, 'balance:read')
 
     const stranger = { userId: (await ctx.service.users.create('stranger')).id, method: 'token', credentialId: null }
     await assert.rejects(() => ctx.call('get_overview', { groupId: group.id }, stranger), /Group was not found/)
@@ -134,8 +137,9 @@ test('只有 balance:read：总览里过去的值标为 restricted，get_value �
     const past = await ctx.call('get_overview', { groupId: group.id, through: '2026-10-15' })
     assert.equal(past.restricted, 1)
     assert.deepEqual(past.totals, [])
-    assert.equal(past.accounts[0].assets[0].status, 'restricted')
-    assert.equal(past.accounts[0].assets[0].amountMinor, null)
+    const restricted = past.accounts.find(a => a.id === theirs.accountId).assets[0]
+    assert.equal(restricted.status, 'restricted')
+    assert.equal(restricted.amountMinor, null)
 
     await ctx.call('put_grant', { accountId: theirs.accountId, groupId: group.id, capability: 'history:read' }, ctx.spouse)
     assert.equal((await ctx.call('get_value', { ...theirs, through: '2026-10-15' })).amountMinor, '100')
@@ -149,10 +153,10 @@ test('分页：账户列表与估值历史都先过滤再分页，不会缺页',
   const ctx = await setup()
   try {
     for (let index = 0; index < 30; index++) {
-      await ctx.call('create_account', { name: '别人的' + index, currency: 'CNY' }, ctx.spouse)
+      await ctx.call('create_account', { name: '别人的' + index }, ctx.spouse)
     }
     for (let index = 0; index < 7; index++) {
-      await ctx.call('create_account', { name: '我的' + index, currency: 'CNY' })
+      await ctx.call('create_account', { name: '我的' + index })
     }
     const first = await ctx.call('list_accounts', { limit: 5 })
     const second = await ctx.call('list_accounts', { limit: 5, offset: 5 })
@@ -227,7 +231,7 @@ test('邀请码：管理员才能发，一次性，过期作废，码不进审�
   try {
     const group = await ctx.call('create_group', { name: '家庭' })
     const invite = await ctx.call('create_invite', { groupId: group.id, expiresInDays: 3 })
-    assert.match(invite.code, /^fgi_[A-Za-z0-9_-]{24}$/)
+    assert.match(invite.code, /^[A-HJ-NP-Z2-9]{16}$/)
     assert.ok(Date.parse(invite.expiresAt) - Date.now() <= 3 * 86_400_000)
 
     const joined = await ctx.call('join_group', { code: invite.code }, ctx.spouse)
@@ -235,7 +239,7 @@ test('邀请码：管理员才能发，一次性，过期作废，码不进审�
     const third = { userId: (await ctx.service.users.create('third')).id, method: 'token', credentialId: null }
     await assert.rejects(() => ctx.call('join_group', { code: invite.code }, third), /invalid, used or expired/)
     await assert.rejects(() => ctx.call('create_invite', { groupId: group.id }, ctx.spouse), /does not grant/)
-    await assert.rejects(() => ctx.call('join_group', { code: 'fgi_' + 'x'.repeat(24) }, third), /invalid, used or expired/)
+    await assert.rejects(() => ctx.call('join_group', { code: 'X'.repeat(16) }, third), /invalid, used or expired/)
 
     const late = await ctx.call('create_invite', { groupId: group.id })
     await ctx.service.storage.transaction((session) => session.update('core__invites', { used_at: null }, {
@@ -259,10 +263,10 @@ test('搜索资金：名称或代码，忽略 ASCII 大小写，只在看得到�
   const ctx = await setup()
   try {
     const card = await ctx.holding('券商账户', 'CNY', null)
-    await ctx.call('create_asset', { category: 'investment', accountId: card.accountId, name: '贵州茅台', code: '600519' })
+    await ctx.call('create_asset', { category: 'investment', accountId: card.accountId, name: '贵州茅台', code: '600519', currency: 'CNY' })
     await ctx.call('create_asset', { category: 'investment', accountId: card.accountId, name: 'Apple Inc.', code: 'AAPL', currency: 'USD' })
     const theirs = await ctx.holding('配偶券商', 'CNY', null, ctx.spouse)
-    await ctx.call('create_asset', { category: 'investment', accountId: theirs.accountId, name: '茅台（配偶）', code: '600519' }, ctx.spouse)
+    await ctx.call('create_asset', { category: 'investment', accountId: theirs.accountId, name: '茅台（配偶）', code: '600519', currency: 'CNY' }, ctx.spouse)
 
     assert.deepEqual((await ctx.call('search_assets', { q: '茅台' })).items.map((item) => [item.name, item.accountName]), [['贵州茅台', '券商账户']])
     assert.deepEqual((await ctx.call('search_assets', { q: 'aapl' })).items.map((item) => item.currency), ['USD'])
@@ -276,8 +280,9 @@ test('搜索资金：名称或代码，忽略 ASCII 大小写，只在看得到�
 test('币种只收 ISO 4217；授权只能给自己所在的群组；list_grants 可用', async () => {
   const ctx = await setup()
   try {
+    const testAccount = await ctx.call('create_account', { name: 'x' })
     for (const currency of ['ABC', 'BTC', 'cny']) {
-      await assert.rejects(() => ctx.call('create_account', { name: 'x', currency }), /currency/)
+      await assert.rejects(() => ctx.call('create_asset', { name: 'x', accountId: testAccount.id, category: 'fixed', currency }), /currency/)
     }
     const card = await ctx.holding('卡', 'TWD', '1')
     assert.equal((await ctx.call('get_overview', {})).totals[0].currency, 'TWD')
@@ -304,7 +309,7 @@ test('HTTP：查询串里的布尔值与日期照常生效', async () => {
     const owner = (await running.service.users.list())[0]
     const token = (await running.service.tokens.create({ userId: owner.id, name: 't', expiresAt: null })).token
     const headers = { authorization: 'Bearer ' + token, 'content-type': 'application/json' }
-    const account = await (await fetch(running.url + '/api/v1/accounts', { method: 'POST', headers, body: JSON.stringify({ name: '卡', currency: 'CNY' }) })).json()
+    const account = await (await fetch(running.url + '/api/v1/accounts', { method: 'POST', headers, body: JSON.stringify({ name: '卡' }) })).json()
     await fetch(running.url + '/api/v1/accounts/' + account.id + '/archive', { method: 'POST', headers })
     const get = async (query) => (await fetch(running.url + '/api/v1/overview' + query, { headers })).json()
     assert.equal((await get('')).accounts.length, 0)
@@ -316,4 +321,86 @@ test('HTTP：查询串里的布尔值与日期照常生效', async () => {
     await running.close()
     await rm(directory, { recursive: true, force: true })
   }
+})
+
+test('组邀请码预览不入组，单次领取后互见现有与新资产，私有历史仅本人可开放，退组即失效', async () => {
+  const ctx = await setup()
+  const { call, me, spouse, service } = ctx
+  try {
+    const personal = await ctx.holding('私有账户', 'CNY', '200', spouse)
+    const { id: groupId } = await call('create_group', { name: '旅行' })
+    const { code } = await call('create_invite', { groupId, expiresInDays: 1 })
+    assert.match(code, /^[A-HJ-NP-Z2-9]{16}$/)
+    assert.deepEqual(await call('preview_group_invite', { code }, spouse), { name: '旅行' })
+    assert.equal((await call('list_groups', {}, spouse)).items.length, 0)
+    await assert.rejects(call('get_account', { accountId: personal.accountId }), { code: 'forbidden' })
+    await assert.rejects(call('join_group', { code }, me), { code: 'conflict' })
+    await call('join_group', { code }, spouse)
+    await assert.rejects(call('preview_group_invite', { code }, spouse), { code: 'invalid_invite' })
+    assert.equal((await call('get_value', personal)).amountMinor, '200')
+    assert.equal((await call('search_assets', { q: '私有账户' })).items.length, 1)
+    await assert.rejects(call('list_valuations', personal), { code: 'forbidden' })
+    const optIn = { accountId: personal.accountId, groupId, capability: 'history:read' }
+    await assert.rejects(call('put_grant', optIn), { code: 'forbidden' })
+    await assert.rejects(call('put_grant', { ...optIn, capability: 'write' }, spouse), { code: 'conflict' })
+    const grant = await call('put_grant', optIn, spouse)
+    assert.equal((await call('list_valuations', personal)).items.length, 1)
+    await assert.rejects(call('put_valuation', { ...personal, date: '2026-11-02', amountMinor: '9' }), { code: 'forbidden' })
+    await call('delete_grant', { accountId: personal.accountId, grantId: grant.id }, spouse)
+    await assert.rejects(call('list_valuations', personal), { code: 'forbidden' })
+    assert.equal((await call('get_value', personal)).amountMinor, '200')
+    await call('put_grant', optIn, spouse)
+    const shared = await ctx.holding('公共资产', 'CNY', '300', spouse, '2026-11-01', { groupId })
+    assert.equal((await call('list_valuations', shared, spouse)).items.length, 1)
+    assert.equal((await call('get_overview', { groupId }, spouse)).totals[0].amountMinor, '500')
+    await call('leave_group', { groupId }, spouse)
+    await assert.rejects(call('get_value', personal), { code: 'forbidden' })
+    await assert.rejects(call('get_value', shared, spouse), { code: 'forbidden' })
+    const next = await call('create_invite', { groupId })
+    await call('join_group', { code: next.code }, spouse)
+    await assert.rejects(call('list_valuations', personal), { code: 'forbidden' })
+    await call('dissolve_group', { groupId })
+    await assert.rejects(call('get_value', personal), { code: 'forbidden' })
+    assert.equal((await call('search_assets', { q: '私有账户' })).items.length, 0)
+    const audit = await service.storage.transaction(s => s.select('core__audit'))
+    assert.equal(JSON.stringify(audit).includes(code), false)
+  } finally { await ctx.close() }
+})
+
+test('同一个组邀请码最多允许一个用户加入', async () => {
+  const ctx = await setup()
+  try {
+    const { id: groupId } = await ctx.call('create_group', { name: '旅行' })
+    const { code } = await ctx.call('create_invite', { groupId })
+    const third = { ...ctx.me, userId: (await ctx.service.users.create('third')).id }
+    const results = await Promise.allSettled([ctx.spouse, third].map(p => ctx.call('join_group', { code }, p)))
+    assert.equal(results.filter(r => r.status === 'fulfilled').length, 1)
+    assert.equal(results.find(r => r.status === 'rejected').reason.code, 'invalid_invite')
+    assert.equal((await ctx.call('list_members', { groupId })).items.length, 2)
+  } finally { await ctx.close() }
+})
+
+test('组间隔离：公共账户不能跨组共享，私有历史只向指定组开放，移除成员立即撤销访问', async () => {
+  const ctx = await setup()
+  const { call, spouse, service } = ctx
+  try {
+    const third = { ...spouse, userId: (await service.users.create('third')).id }
+    const first = await ctx.family()
+    const second = await call('create_group', { name: '第二组' })
+    const { code } = await call('create_invite', { groupId: second.id })
+    await call('join_group', { code }, third)
+    const mine = await ctx.holding('个人', 'CNY', '100')
+    const shared = await ctx.holding('公共资产', 'CNY', '200', ctx.me, '2026-01-01', { groupId: first.id })
+    await call('put_grant', { groupId: first.id, accountId: mine.accountId, capability: 'history:read' })
+    await assert.rejects(call('put_grant', { groupId: second.id, accountId: shared.accountId, capability: 'write' }),
+      { code: 'conflict' })
+    assert.equal((await call('list_valuations', mine, spouse)).items.length, 1)
+    await assert.rejects(call('list_valuations', mine, third), { code: 'forbidden' })
+    await assert.rejects(call('get_value', shared, third), { code: 'forbidden' })
+    assert.equal((await call('get_overview', { groupId: second.id }, third)).totals[0].amountMinor, '100')
+    await call('remove_member', { groupId: first.id, userId: spouse.userId })
+    await assert.rejects(call('get_value', mine, spouse), { code: 'forbidden' })
+    await assert.rejects(call('get_value', shared, spouse), { code: 'forbidden' })
+    assert.equal((await call('get_value', mine, third)).amountMinor, '100')
+  } finally { await ctx.close() }
 })

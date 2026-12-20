@@ -8,7 +8,7 @@
     "/api/v1/overview": {
       "get": {
         "operationId": "get_overview",
-        "summary": "Net worth in one call: every asset's latest value and a total per currency. Defaults to the caller's own accounts; pass groupId for a group's shared and public accounts. Totals are never converted across currencies (minorUnits tells how many decimal places amountMinor has). Liabilities are negative values. Archived accounts are left out unless includeArchived is true; `through` looks at a past date.",
+        "summary": "Net worth in one call: every asset's latest value and a total per currency. Defaults to the caller's own accounts. Pass groupId to include all members’ private accounts and the group’s public account. Totals are never converted across currencies (minorUnits tells how many decimal places amountMinor has). Liabilities are negative values. Archived accounts are left out unless includeArchived is true; `through` looks at a past date.",
         "x-access": "balance:read",
         "security": [
           {
@@ -442,7 +442,7 @@
     "/api/v1/accounts": {
       "get": {
         "operationId": "list_accounts",
-        "summary": "List accounts the caller can see: their own, group accounts they administer, and accounts shared with their groups. deleted=true lists soft-deleted accounts the caller can restore.",
+        "summary": "List visible accounts including group members’ private accounts and the public account of each group. deleted=true lists restorable accounts.",
         "x-access": "balance:read",
         "security": [
           {
@@ -528,10 +528,6 @@
                             "minLength": 1,
                             "maxLength": 128
                           },
-                          "currency": {
-                            "type": "string",
-                            "pattern": "^[A-Z]{3}$"
-                          },
                           "archived": {
                             "type": "boolean"
                           },
@@ -568,7 +564,6 @@
                           "ownerType",
                           "ownerId",
                           "name",
-                          "currency",
                           "archived",
                           "deleted",
                           "version",
@@ -602,7 +597,7 @@
       },
       "post": {
         "operationId": "create_account",
-        "summary": "Create an account. The account starts empty; assets are created separately with their own required category. createdAt may be supplied for imports. Pass groupId to create a public account owned by a group (group admins only). currency must be an ISO 4217 code.",
+        "summary": "Create an account. The account starts empty; assets are created separately with their own required category and currency. createdAt may be supplied for imports. Groups already have one public account. Creating another is rejected.",
         "x-access": "manage",
         "security": [
           {
@@ -625,10 +620,6 @@
                     "minLength": 1,
                     "maxLength": 128
                   },
-                  "currency": {
-                    "type": "string",
-                    "pattern": "^[A-Z]{3}$"
-                  },
                   "groupId": {
                     "type": "string",
                     "format": "uuid",
@@ -642,8 +633,7 @@
                 },
                 "additionalProperties": false,
                 "required": [
-                  "name",
-                  "currency"
+                  "name"
                 ]
               }
             }
@@ -678,10 +668,6 @@
                       "type": "string",
                       "minLength": 1,
                       "maxLength": 128
-                    },
-                    "currency": {
-                      "type": "string",
-                      "pattern": "^[A-Z]{3}$"
                     },
                     "archived": {
                       "type": "boolean"
@@ -719,7 +705,6 @@
                     "ownerType",
                     "ownerId",
                     "name",
-                    "currency",
                     "archived",
                     "deleted",
                     "version",
@@ -800,10 +785,6 @@
                       "minLength": 1,
                       "maxLength": 128
                     },
-                    "currency": {
-                      "type": "string",
-                      "pattern": "^[A-Z]{3}$"
-                    },
                     "archived": {
                       "type": "boolean"
                     },
@@ -840,7 +821,6 @@
                     "ownerType",
                     "ownerId",
                     "name",
-                    "currency",
                     "archived",
                     "deleted",
                     "version",
@@ -938,10 +918,6 @@
                       "minLength": 1,
                       "maxLength": 128
                     },
-                    "currency": {
-                      "type": "string",
-                      "pattern": "^[A-Z]{3}$"
-                    },
                     "archived": {
                       "type": "boolean"
                     },
@@ -978,7 +954,6 @@
                     "ownerType",
                     "ownerId",
                     "name",
-                    "currency",
                     "archived",
                     "deleted",
                     "version",
@@ -1117,10 +1092,6 @@
                       "minLength": 1,
                       "maxLength": 128
                     },
-                    "currency": {
-                      "type": "string",
-                      "pattern": "^[A-Z]{3}$"
-                    },
                     "archived": {
                       "type": "boolean"
                     },
@@ -1157,7 +1128,6 @@
                     "ownerType",
                     "ownerId",
                     "name",
-                    "currency",
                     "archived",
                     "deleted",
                     "version",
@@ -1238,10 +1208,6 @@
                       "minLength": 1,
                       "maxLength": 128
                     },
-                    "currency": {
-                      "type": "string",
-                      "pattern": "^[A-Z]{3}$"
-                    },
                     "archived": {
                       "type": "boolean"
                     },
@@ -1278,7 +1244,6 @@
                     "ownerType",
                     "ownerId",
                     "name",
-                    "currency",
                     "archived",
                     "deleted",
                     "version",
@@ -1359,10 +1324,6 @@
                       "minLength": 1,
                       "maxLength": 128
                     },
-                    "currency": {
-                      "type": "string",
-                      "pattern": "^[A-Z]{3}$"
-                    },
                     "archived": {
                       "type": "boolean"
                     },
@@ -1399,7 +1360,6 @@
                     "ownerType",
                     "ownerId",
                     "name",
-                    "currency",
                     "archived",
                     "deleted",
                     "version",
@@ -1558,8 +1518,8 @@
       },
       "post": {
         "operationId": "create_asset",
-        "summary": "Add an asset to an account, e.g. a stock with its ticker code. Category is required: liquid, investment, fixed or liability. Currency defaults to the account currency. createdAt may be supplied for imports.",
-        "x-access": "manage",
+        "summary": "Add an asset to an account, e.g. a stock with its ticker code. Category is required: liquid, investment, fixed or liability. Currency is required and must be an ISO 4217 code. createdAt may be supplied for imports.",
+        "x-access": "write",
         "security": [
           {
             "Token": []
@@ -1619,6 +1579,7 @@
                 "additionalProperties": false,
                 "required": [
                   "name",
+                  "currency",
                   "category"
                 ]
               }
@@ -2778,7 +2739,7 @@
       },
       "post": {
         "operationId": "create_group",
-        "summary": "Create a group. The caller becomes its administrator.",
+        "summary": "Create a group and its public account. The caller becomes administrator.",
         "x-access": "manage",
         "security": [
           {
@@ -3098,7 +3059,7 @@
     "/api/v1/groups/{groupId}/invites": {
       "post": {
         "operationId": "create_invite",
-        "summary": "Create a one-time code that lets someone join the group with join_group. Admins only. The code is shown only once.",
+        "summary": "Create a single-use, 16-character code for joining this group. Admins only. The code is shown only once.",
         "x-access": "manage",
         "security": [
           {
@@ -3150,7 +3111,7 @@
                   "properties": {
                     "code": {
                       "type": "string",
-                      "pattern": "^fgi_[A-Za-z0-9_-]{24}$"
+                      "pattern": "^[A-HJ-NP-Z2-9]{16}$"
                     },
                     "groupId": {
                       "type": "string",
@@ -3189,7 +3150,7 @@
     "/api/v1/groups/join": {
       "post": {
         "operationId": "join_group",
-        "summary": "Join a group with an invite code from create_invite.",
+        "summary": "Join a group with a one-time code. Members see each other’s current assets and balances. Private history requires owner opt-in. The public account defaults to valuation write access including history.",
         "x-access": "balance:read",
         "security": [
           {
@@ -3209,7 +3170,7 @@
                 "properties": {
                   "code": {
                     "type": "string",
-                    "pattern": "^fgi_[A-Za-z0-9_-]{24}$"
+                    "pattern": "^[A-HJ-NP-Z2-9]{16}$"
                   }
                 },
                 "additionalProperties": false,
@@ -3256,6 +3217,75 @@
                     "name",
                     "role",
                     "createdAt"
+                  ],
+                  "additionalProperties": false
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/groups/invites/preview": {
+      "post": {
+        "operationId": "preview_group_invite",
+        "summary": "Verify a group invite and show its name without joining or sharing any assets.",
+        "x-access": "balance:read",
+        "security": [
+          {
+            "Token": []
+          },
+          {
+            "Session": []
+          }
+        ],
+        "parameters": [],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "code": {
+                    "type": "string",
+                    "pattern": "^[A-HJ-NP-Z2-9]{16}$"
+                  }
+                },
+                "additionalProperties": false,
+                "required": [
+                  "code"
+                ]
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "name": {
+                      "type": "string",
+                      "minLength": 1,
+                      "maxLength": 128
+                    }
+                  },
+                  "required": [
+                    "name"
                   ],
                   "additionalProperties": false
                 }
@@ -3500,7 +3530,7 @@
     "/api/v1/accounts/{accountId}/grants": {
       "get": {
         "operationId": "list_grants",
-        "summary": "List which groups can see an account and with what capability. Requires manage access.",
+        "summary": "List explicit group permissions. Defaults are balance:read for members’ private accounts and write for the public account. Requires manage access.",
         "x-access": "manage",
         "security": [
           {
@@ -3591,7 +3621,7 @@
       },
       "put": {
         "operationId": "put_grant",
-        "summary": "Share an account with a group: balance:read (current value only), history:read (full history), or write (record valuations; group-owned accounts only). Replaces any existing grant for that group.",
+        "summary": "Share an account with a group: balance:read (current value only), history:read (full history), or write (add assets and record valuations; group-owned accounts only). Replaces any existing grant for that group.",
         "x-access": "manage",
         "security": [
           {
@@ -3702,7 +3732,7 @@
     "/api/v1/accounts/{accountId}/grants/{grantId}": {
       "delete": {
         "operationId": "delete_grant",
-        "summary": "Stop sharing an account with a group.",
+        "summary": "Reset permission to the group default for a member’s private account or its own public account. Otherwise remove access.",
         "x-access": "manage",
         "security": [
           {

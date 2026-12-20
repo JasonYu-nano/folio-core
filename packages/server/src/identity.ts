@@ -12,7 +12,7 @@ import { loadPlugin } from './plugins.js'
 import { tables } from './schema.js'
 import { createSession, digestOf } from './session.js'
 import { selectOne, uuid } from './store.js'
-import { createUser } from './users.js'
+import { registerUser } from './users.js'
 
 const stateTtl = 10 * 60 * 1000
 const invalidState = () => new FolioError(400, 'invalid_state', 'Login state is missing, expired or belongs to another browser')
@@ -253,7 +253,7 @@ export class IdentityService {
       } else if (identity) {
         userId = identity.user_id as string
       } else if (this.config.auth.registration === 'open') {
-        userId = (await createUser(session, profile.name ?? profile.email ?? providerId + ' user')).id
+        userId = (await registerUser(session, profile.name ?? profile.email ?? providerId + ' user')).id
         await audit(session, { userId, action: 'auth.register', target: providerId, outcome: 'ok' })
       } else {
         await audit(session, { action, target: providerId, outcome: 'denied', detail: 'Identity is not linked to any user' })

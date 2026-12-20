@@ -44,7 +44,7 @@ export const coreMigrations: Migration[] = [{
       ['group_id', 'user_id']),
     // 归属用 owner_type + owner_id：owner 可能是用户，也可能是群组，不做外键
     table(tables.accounts, [text('id'), text('owner_type'), text('owner_id'), text('name'),
-      text('currency'), integer('archived'), integer('version'),
+      integer('archived'), integer('version'),
       text('created_at'), text('updated_at'), text('deleted_at', true)],
       [index('owner_type', 'owner_id'), index('deleted_at')]),
     table(tables.assets, [text('id'), text('account_id'), text('name'), text('code', true),

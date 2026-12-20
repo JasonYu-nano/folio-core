@@ -46,12 +46,12 @@ export async function loadAsset(
 
 export async function createAsset(
   session: StorageSession, principal: Principal, accountId: string,
-  input: { name: string; currency?: string; code?: string; category: AssetCategory; createdAt?: string },
+  input: { name: string; currency: string; code?: string; category: AssetCategory; createdAt?: string },
 ): Promise<Asset> {
-  const { account } = await loadAccount(session, principal, accountId, 'manage')
+  await loadAccount(session, principal, accountId, 'write')
   const asset: Asset = {
     id: uuid(), accountId, name: input.name, code: input.code ?? null,
-    category: input.category, currency: input.currency ?? account.currency,
+    category: input.category, currency: input.currency,
     createdAt: input.createdAt === undefined ? new Date().toISOString() : new Date(input.createdAt).toISOString(),
   }
   await session.insert(tables.assets, {

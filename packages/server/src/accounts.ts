@@ -10,7 +10,6 @@ export interface Account {
   ownerType: 'user' | 'group'
   ownerId: string
   name: string
-  currency: string
   archived: number
   version: number
   createdAt: string
@@ -23,7 +22,6 @@ const toAccount = (row: Row): Account => ({
   ownerType: row.owner_type as 'user' | 'group',
   ownerId: row.owner_id as string,
   name: row.name as string,
-  currency: row.currency as string,
   archived: row.archived as number,
   version: row.version as number,
   createdAt: row.created_at as string,
@@ -31,62 +29,88 @@ const toAccount = (row: Row): Account => ({
   deletedAt: (row.deleted_at as string | null) ?? null,
 })
 
-// 所在群组与其中的管理员身份；授权按群组计，所以先展开成组列表再取并集
+// 已解散的群组仍保留成员行，不能据此访问原成员的任何资产。
 async function membershipsOf(session: StorageSession, userId: string) {
   const rows = await session.select(tables.members, { where: { user_id: userId } })
-  return {
-    groups: rows.map((row) => row.group_id as string),
-    admin: new Set(rows.filter((row) => row.role === 'admin').map((row) => row.group_id as string)),
-  }
-}
-
-// 单个账户与可见账户列表必须用同一条规则判权限，否则会出现「列表里看得到、点进去 403」
-export async function accessOf(
-  session: StorageSession, principal: Principal, account: Account,
-): Promise<Access | undefined> {
-  if (account.ownerType === 'user' && account.ownerId === principal.userId) {
-    return 'manage'
-  }
-  const { groups, admin } = await membershipsOf(session, principal.userId)
-  // 公共账户只有管理员能 manage，普通成员仍需按授权
-  if (account.ownerType === 'group' && admin.has(account.ownerId)) {
-    return 'manage'
-  }
-  if (!groups.length) {
-    return undefined
-  }
-  const grants = await session.select(tables.grants, { where: { account_id: account.id, group_id: { in: groups } } })
-  return effectiveAccess(grants.map((row) => row.capability as Access))
+  const live = rows.length ? await session.select(tables.groups, {
+    where: { id: { in: rows.map(row => row.group_id as string) }, deleted_at: null },
+  }) : []
+  const groups = live.map(row => row.id as string)
+  const admin = new Set(rows.filter(row => row.role === 'admin' && groups.includes(row.group_id as string))
+    .map(row => row.group_id as string))
+  return { groups, admin }
 }
 
 export interface VisibleAccount {
   account: Account
   access: Access
-  // 经哪些群组共享进来；总览按群组取范围时用
   sharedWith: string[]
 }
 
-// 调用者能看到的全部未删除账户：自己的、自己管理的群组的公共账户、共享进自己所在群组的账户
+// 详情、搜索和总览共用同一套授权规则。按实时成员关系计算默认值，覆盖存量和新建账户。
+async function accountPermissions(session: StorageSession, userId: string, only?: Account) {
+  const { groups, admin } = await membershipsOf(session, userId)
+  const groupsByOwner = new Map<string, string[]>()
+  const overrides = new Map<string, Map<string, Access>>()
+  const filter: Where = only ? { account_id: only.id } : {}
+  if (groups.length) {
+    const members = only?.ownerType === 'group' ? [] : await session.select(tables.members, {
+      where: { group_id: { in: groups }, ...(only && { user_id: only.ownerId }) },
+    })
+    for (const row of members) {
+      const owner = row.user_id as string
+      const ids = groupsByOwner.get(owner) ?? []
+      ids.push(row.group_id as string)
+      groupsByOwner.set(owner, ids)
+    }
+    const grants = await session.select(tables.grants, { where: { group_id: { in: groups }, ...filter } })
+    for (const row of grants) {
+      const accountId = row.account_id as string
+      const byGroup = overrides.get(accountId) ?? new Map<string, Access>()
+      byGroup.set(row.group_id as string, row.capability as Access)
+      overrides.set(accountId, byGroup)
+    }
+  }
+  function resolve(account: Account): VisibleAccount | undefined {
+    const { id, ownerType, ownerId } = account
+    const own = ownerType === 'user' ? ownerId === userId : admin.has(ownerId)
+    const grants = overrides.get(id)
+    const rights: Access[] = []
+    let sharedWith: string[]
+    if (ownerType === 'user') {
+      // 个人账户仅在双方仍同属一个组时可见，历史须由账户本人授权。
+      sharedWith = groupsByOwner.get(ownerId) ?? []
+      for (const group of sharedWith) {
+        rights.push(grants?.get(group) === 'history:read' ? 'history:read' : 'balance:read')
+      }
+    } else {
+      if (!groups.includes(ownerId)) return undefined
+      sharedWith = [ownerId]
+      rights.push(grants?.get(ownerId) ?? 'write')
+    }
+    const access = own ? 'manage' : effectiveAccess(rights)
+    return access && { account, access, sharedWith }
+  }
+
+  const alternatives: Where[] = [{ owner_type: 'user', owner_id: { in: [...new Set([userId, ...groupsByOwner.keys()])] } }]
+  if (groups.length) alternatives.push({ owner_type: 'group', owner_id: { in: groups } })
+  return { resolve, alternatives }
+}
+
+export async function accessOf(
+  session: StorageSession, principal: Principal, account: Account,
+): Promise<Access | undefined> {
+  if (account.ownerType === 'user' && account.ownerId === principal.userId) return 'manage'
+  const permissions = await accountPermissions(session, principal.userId, account)
+  return permissions.resolve(account)?.access
+}
+
 export async function visibleAccounts(session: StorageSession, principal: Principal): Promise<VisibleAccount[]> {
-  const { groups, admin } = await membershipsOf(session, principal.userId)
-  const grants = groups.length ? await session.select(tables.grants, { where: { group_id: { in: groups } } }) : []
-  const grantedIds = [...new Set(grants.map((row) => row.account_id as string))]
-  const alternatives: Where[] = [
-    { owner_type: 'user', owner_id: principal.userId },
-    ...(admin.size ? [{ owner_type: 'group', owner_id: { in: [...admin] } }] : []),
-    ...(grantedIds.length ? [{ id: { in: grantedIds } }] : []),
-  ]
+  const { resolve, alternatives } = await accountPermissions(session, principal.userId)
   const rows = await session.select(tables.accounts, {
     where: { deleted_at: null }, any: alternatives, orderBy: [{ column: 'created_at' }, { column: 'id' }],
   })
-  return rows.map((row) => {
-    const account = toAccount(row)
-    const own = (account.ownerType === 'user' && account.ownerId === principal.userId)
-      || (account.ownerType === 'group' && admin.has(account.ownerId))
-    const mine = grants.filter((grant) => grant.account_id === account.id)
-    const access = own ? 'manage' : effectiveAccess(mine.map((grant) => grant.capability as Access))!
-    return { account, access, sharedWith: mine.map((grant) => grant.group_id as string) }
-  })
+  return rows.map(row => resolve(toAccount(row))).filter(item => item !== undefined)
 }
 
 export async function loadAccount(
@@ -104,9 +128,15 @@ export async function loadAccount(
   return { account, access: access! }
 }
 
+async function requirePublicAccountSlot(session: StorageSession, groupId: string) {
+  if (await selectOne(session, tables.accounts, {
+    owner_type: 'group', owner_id: groupId, deleted_at: null, archived: 0,
+  })) throw conflict('This group already has a public account')
+}
+
 export async function createAccount(
-  session: StorageSession, principal: Principal,
-  input: { name: string; currency: string; groupId?: string; createdAt?: string },
+  session: StorageSession, principal: Pick<Principal, 'userId'>,
+  input: { name: string; groupId?: string; createdAt?: string },
 ): Promise<Account> {
   let ownerType: 'user' | 'group' = 'user'
   let ownerId = principal.userId
@@ -121,18 +151,18 @@ export async function createAccount(
     if (!group) {
       throw missing('Group')
     }
+    await requirePublicAccountSlot(session, input.groupId)
     ownerType = 'group'
     ownerId = input.groupId
   }
   const stamp = input.createdAt === undefined ? new Date().toISOString() : new Date(input.createdAt).toISOString()
   const account: Account = {
     id: uuid(), ownerType, ownerId, name: input.name,
-    currency: input.currency,
     archived: 0, version: 1, createdAt: stamp, updatedAt: stamp, deletedAt: null,
   }
   await session.insert(tables.accounts, {
     id: account.id, owner_type: ownerType, owner_id: ownerId, name: account.name,
-    currency: account.currency, archived: 0, version: 1,
+    archived: 0, version: 1,
     created_at: stamp, updated_at: stamp, deleted_at: null,
   })
   return account
@@ -149,7 +179,7 @@ export async function getAccount(
 export function toAccountRecord(account: Account & { access?: Access }) {
   return {
     id: account.id, ownerType: account.ownerType, ownerId: account.ownerId,
-    name: account.name, currency: account.currency,
+    name: account.name,
     archived: account.archived === 1, deleted: account.deletedAt !== null, version: account.version,
     createdAt: account.createdAt, updatedAt: account.updatedAt,
     access: account.access ?? ('manage' as Access),
@@ -171,14 +201,11 @@ export async function listAccounts(
 // 能恢复的已删账户：自己的私人账户，以及自己仍在管理、且群组未解散的公共账户
 async function restorableAccounts(session: StorageSession, principal: Principal): Promise<Account[]> {
   const { admin } = await membershipsOf(session, principal.userId)
-  const liveAdmin = admin.size
-    ? (await session.select(tables.groups, { where: { id: { in: [...admin] }, deleted_at: null } })).map((row) => row.id as string)
-    : []
   const rows = await session.select(tables.accounts, {
     where: { deleted_at: { ne: null } },
     any: [
       { owner_type: 'user', owner_id: principal.userId },
-      ...(liveAdmin.length ? [{ owner_type: 'group', owner_id: { in: liveAdmin } }] : []),
+      ...(admin.size ? [{ owner_type: 'group', owner_id: { in: [...admin] } }] : []),
     ],
     orderBy: [{ column: 'deleted_at', descending: true }, { column: 'id' }],
   })
@@ -205,6 +232,7 @@ export async function restoreAccount(
   if (!(await restorableAccounts(session, principal)).some((candidate) => candidate.id === account.id)) {
     throw forbidden()
   }
+  if (account.ownerType === 'group' && !account.archived) await requirePublicAccountSlot(session, account.ownerId)
   const updatedAt = new Date().toISOString()
   await session.update(tables.accounts, { id: account.id }, { deleted_at: null, version: account.version + 1, updated_at: updatedAt })
   return { ...account, deletedAt: null, version: account.version + 1, updatedAt }
@@ -228,6 +256,10 @@ export async function archiveAccount(
   session: StorageSession, principal: Principal, accountId: string, archived: boolean,
 ): Promise<Account> {
   const { account } = await loadAccount(session, principal, accountId, 'manage')
+  if (account.ownerType === 'group') {
+    if (archived) throw conflict('The group public account cannot be archived')
+    if (account.archived) await requirePublicAccountSlot(session, account.ownerId)
+  }
   const updatedAt = new Date().toISOString()
   await session.update(tables.accounts, { id: account.id, version: account.version }, {
     archived: archived ? 1 : 0, version: account.version + 1, updated_at: updatedAt,
@@ -239,6 +271,7 @@ export async function deleteAccount(
   session: StorageSession, principal: Principal, accountId: string,
 ): Promise<void> {
   const { account } = await loadAccount(session, principal, accountId, 'manage')
+  if (account.ownerType === 'group') throw conflict('The public account is deleted when its group is dissolved')
   await session.update(tables.accounts, { id: account.id }, {
     deleted_at: new Date().toISOString(), updated_at: new Date().toISOString(),
   })

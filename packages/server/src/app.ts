@@ -8,7 +8,7 @@ import {
 import { createAsset, deleteAsset, listAssets, loadAsset, updateAsset } from './assets.js'
 import {
   createGroup, createInvite, deleteGrant, dissolveGroup, getGroup, joinGroup, leaveGroup, listGrants,
-  listGroups, listMembers, putGrant, removeMember, transferAdmin,
+  listGroups, listMembers, previewGroupInvite, putGrant, removeMember, transferAdmin,
 } from './groups.js'
 import { getOverview, searchAssets } from './overview.js'
 import { deleteValuation, getValue, listValuations, putValuation, writeValuations } from './valuations.js'
@@ -184,6 +184,8 @@ async function dispatch(session: Session, operation: Operation, input: Input, pr
       return createInvite(session, principal, input.groupId, input.expiresInDays)
     case 'join_group':
       return joinGroup(session, principal, input.code)
+    case 'preview_group_invite':
+      return previewGroupInvite(session, principal, input.code)
     case 'remove_member':
       await removeMember(session, principal, input.groupId, input.userId)
       return { id: input.userId }
