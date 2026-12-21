@@ -12,6 +12,7 @@ import {
 } from './groups.js'
 import { getOverview, searchAssets } from './overview.js'
 import { deleteValuation, getValue, listValuations, putValuation, writeValuations } from './valuations.js'
+import { requireActiveSession } from './session.js'
 import { actor, audit } from './audit.js'
 import { FolioError, forbidden, invalid } from './errors.js'
 import { tables } from './schema.js'
@@ -78,6 +79,7 @@ export function createApp(storage: Storage) {
     if (writes && principal.readOnly) {
       throw forbidden('This token is read-only')
     }
+    await requireActiveSession(session, principal)
     const value = await dispatch(session, operation, parsed, principal)
     if (writes) {
       await audit(session, {

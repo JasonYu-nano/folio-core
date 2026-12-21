@@ -424,3 +424,136 @@ test('five invitations per family, sanitized list, concurrent issuance, admin-on
     assert.deepEqual((await ctx.call('list_invites', { groupId }, ctx.spouse)).items, [])
   } finally { await ctx.close() }
 })
+
+test('delete only after fresh matching Apple proof and unchanged group impact, retry revocation, preserve other users', async () => {
+  const ctx = await setup()
+  const { service, me, spouse } = ctx
+  const { deletionPreview, deletionChallenge, deleteMe, revokePending } = await import('../dist/deletion.js')
+  const { createSession, digestOf } = await import('../dist/session.js')
+  const { randomUUID } = await import('node:crypto')
+  const tx = work => service.storage.transaction(work)
+  const userId = me.userId
+  const login = { key: digestOf(JSON.stringify(['apple','mine'])), startedAt: new Date().toISOString() }
+  let expected = ''
+  let attempts = 0
+  service.identity.provider = () => ({ provider: {
+    verifyDeletion: async (token, nonce) => token === 'valid' && nonce === expected ? 'mine' : 'other',
+    exchangeGrant: async () => assert.fail("already has a grant"),
+    revokeGrant: async value => { assert.equal(value,'sealed'); if (++attempts === 1) throw new Error('offline') },
+  } })
+  try {
+    const { id: groupId } = await ctx.family()
+    await ctx.holding('personal', 'CNY', '123', me)
+    await ctx.holding('shared', 'CNY', '456', me, '2026-11-01', {groupId})
+    const other = await ctx.holding('other', 'CNY', '100', spouse)
+    const auth = await tx(async db => {
+      await db.insert('core__identities', {id: randomUUID(), user_id: userId, provider:'apple', subject:'mine', created_at: login.startedAt})
+      await db.insert('core__apple_tokens', {id:userId, sealed:'sealed'})
+      await db.migrate('sample',[{version:1,changes:[{kind:'createTable',table:{name:'sample__items',columns:[{name:'user_id',type:'text'}],primaryKey:['user_id']}}]}])
+      for (const user of [userId, spouse.userId]) await db.insert('sample__items', {user_id:user})
+      let s
+      for (let i = 0; i < 11; i++) s = await createSession(db, userId, 'apple', 30, login)
+      assert.equal((await db.select('core__sessions')).length,10)
+      return {userId, method:'session', credentialId:s.id}
+    })
+    const challenge = async () => {
+      const preview = await tx(db => deletionPreview(db, auth))
+      const challenge = await deletionChallenge(service, auth, preview.revision)
+      assert.equal(challenge.needsAuthorizationCode, false)
+      expected = challenge.nonce
+    }
+    await assert.rejects(tx(db => deletionPreview(db, me)))
+    await challenge()
+    await assert.rejects(deleteMe(service, auth, 'other'))
+    await assert.rejects(deleteMe(service, auth, 'valid'))
+    await challenge()
+    await ctx.call('leave_group',{groupId},spouse)
+    await assert.rejects(deleteMe(service, auth, 'valid'), {code:'deletion_changed'})
+    await challenge()
+    await deleteMe(service, auth, 'valid', 'unused')
+    assert.equal(attempts, 1)
+    await assert.rejects(deleteMe(service, auth, 'valid'), {status:403})
+    await new Promise(resolve => setImmediate(resolve))
+    await tx(async db => {
+      for (const name of ['groups','sessions','members','identities','apple_tokens','invites']) {
+        assert.equal((await db.select('core__'+name)).length, 0, name)
+      }
+      assert.deepEqual(await db.select('sample__items'), [{user_id:spouse.userId}])
+      assert.deepEqual((await db.select('core__assets')).map(a => a.id),[other.assetId])
+      assert.equal((await db.select('core__deletions')).length,1)
+      const [job] = await db.select('core__pending_revokes')
+      assert.equal(job.attempts, 1)
+      await db.update('core__pending_revokes',{id:job.id},{next_at:login.startedAt})
+    })
+    await revokePending(service)
+    assert.equal(attempts,2)
+    assert.equal((await tx(db => db.select('core__pending_revokes'))).length,0)
+  } finally { await ctx.close() }
+})
+
+test('普通成员注销保留公共账本，删除事务失败完整回滚', async () => {
+  const ctx = await setup()
+  const { eraseRecords } = await import('../dist/deletion.js')
+  const tx = work => ctx.service.storage.transaction(work)
+  try {
+    const { id: groupId } = await ctx.family()
+    const shared = await ctx.holding('shared', 'CNY', '900', ctx.me, '2026-11-01', { groupId })
+    const personal = await ctx.holding('personal', 'CNY', '100', ctx.spouse)
+    await assert.rejects(tx(async db => {
+      await eraseRecords(db, ctx.me.userId, [groupId])
+      throw new Error('injected failure')
+    }), /injected failure/)
+    const members = () => ctx.call('list_members', {groupId})
+    assert.equal((await members()).items.length, 2)
+    const assets = () => tx(async db => (await db.select('core__assets')).map(a=>a.id).sort())
+    assert.deepEqual(await assets(), [shared.assetId,personal.assetId].sort())
+    await tx(db => eraseRecords(db, ctx.spouse.userId, []))
+    assert.deepEqual((await members()).items.map(m=>m.userId), [ctx.me.userId])
+    assert.deepEqual(await assets(), [shared.assetId])
+  } finally { await ctx.close() }
+})
+
+test('Apple deletion without a saved grant uses a fresh code only for the authenticated subject', async () => {
+  const { deletionPreview, deletionChallenge, deleteMe } = await import('../dist/deletion.js')
+  const { createSession, digestOf } = await import('../dist/session.js')
+  const { randomUUID } = await import('node:crypto')
+  for (const mode of ['success', 'unavailable', 'missing']) {
+    const ctx = await setup()
+    const { service, spouse: { userId } } = ctx
+    const tx = work => service.storage.transaction(work)
+    const received = []
+    const revoked = []
+    service.identity.provider = () => ({ provider: {
+      verifyDeletion: async token => token,
+      exchangeGrant: async (...args) => {
+        received.push(args)
+        if (mode === 'unavailable') throw Error()
+        return 'sealed'
+      },
+      revokeGrant: async value => {
+        await new Promise(resolve => setImmediate(resolve))
+        revoked.push(value)
+      },
+    } })
+    try {
+      const auth = await tx(async db => {
+        const startedAt = new Date().toISOString()
+        const key = digestOf(JSON.stringify(['apple','mine']))
+        await db.insert('core__identities', { id: randomUUID(), user_id: userId, provider: 'apple', subject: 'mine', created_at: startedAt })
+        const session = await createSession(db, userId, 'apple', 30, { key, startedAt })
+        return { userId, method:'session', credentialId:session.id }
+      })
+      const { revision } = await tx(db => deletionPreview(db, auth))
+      await deletionChallenge(service, auth, revision)
+      await assert.rejects(deleteMe(service, auth, 'other', 'code'), {status:403})
+      assert.deepEqual(received, [])
+      const challenge = await deletionChallenge(service, auth, revision)
+      assert.equal(challenge.needsAuthorizationCode, true)
+      await deleteMe(service, auth, 'mine', mode === 'missing' ? undefined : 'code')
+      assert.deepEqual(received, mode === 'missing' ? [] : [['code','mine',challenge.nonce]])
+      assert.deepEqual(revoked, mode === 'success' ? ['sealed'] : [])
+      assert.equal((await service.users.list()).some(u => u.id === userId), false)
+      assert.deepEqual(await tx(db => db.select('core__pending_revokes')), [])
+    } finally { await ctx.close() }
+  }
+})

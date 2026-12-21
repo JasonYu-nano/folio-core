@@ -2,11 +2,12 @@
 import { authOperations, authRedirects } from '@folio-ledger/spec'
 import type { AuthOperation, AuthRedirect, Principal } from '@folio-ledger/spec'
 import { parseInput } from './app.js'
+import { deleteMe, deletionChallenge, deletionPreview } from './deletion.js'
 import { actor, audit } from './audit.js'
 import { forbidden, invalid, missing } from './errors.js'
 import { cookie, readCookie, readForm, redirect, send } from './http.js'
 import type { Service } from './service.js'
-import { deleteSession, listSessions } from './session.js'
+import { deleteSession, listSessions, requireActiveSession } from './session.js'
 import { selectOne } from './store.js'
 import { tables } from './schema.js'
 
@@ -73,9 +74,21 @@ export async function handleAuth(
       body = {}
       break
     }
+    case 'deletion_preview':
+      body = await storage.transaction(db => deletionPreview(db, user))
+      break
+    case 'deletion_challenge':
+      body = await deletionChallenge(service, user, parsed.revision!)
+      break
+    case 'delete_me':
+      await deleteMe(service, user, parsed.identityToken!, parsed.authorizationCode)
+      set.push(cookie(cookies, cookies.session, '', 0))
+      body = {}
+      break
     case 'get_me':
     case 'update_me': {
       body = await storage.transaction(async (session) => {
+        await requireActiveSession(session, user)
         const where = { id: user.userId }
         if (name === 'update_me') {
           await session.update(tables.users, where, { name: parsed.name! })
@@ -100,6 +113,7 @@ export async function handleAuth(
       break
     case 'delete_session':
       await storage.transaction(async (session) => {
+        await requireActiveSession(session, user)
         if (!await deleteSession(session, user.userId, parsed.sessionId!)) {
           throw missing('Session')
         }

@@ -72,6 +72,7 @@ export interface StorageSnapshot {
   tables: { name: string; rows: Row[] }[]
 }
 export interface StorageSession extends DataSession {
+  purgeUserData(userId: string): Promise<void>
   migrate(namespace: string, migrations: Migration[]): Promise<void>
   snapshot(): Promise<StorageSnapshot>
 }
@@ -159,6 +160,7 @@ export interface CallbackRequest {
   nonce: string
 }
 export interface IdentityProfile {
+  sealedGrant?: string
   // 在该提供方内稳定且唯一；换了它就等于换了一个人
   subject: string
   email?: string
@@ -167,6 +169,9 @@ export interface IdentityProfile {
   avatarUrl?: string
 }
 export interface IdentityProvider {
+  verifyDeletion?(token: string, nonce: string): Promise<string>
+  exchangeGrant?(code: string, subject: string, nonce: string): Promise<string>
+  revokeGrant?(sealed: string): Promise<void>
   // form_post：提供方从它的域名跨站 POST 回调（如 Apple 请求 name/email 时），内核据此放宽绑定 Cookie 的 SameSite
   // native：仅允许带 mobileChallenge 的原生登录，凭据只经 POST 表单返回
   responseMode?: 'query' | 'form_post' | 'native'

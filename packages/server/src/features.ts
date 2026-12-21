@@ -8,6 +8,7 @@ import type {
 import { operations } from '@folio-ledger/spec'
 import type { CoreClient, Operation, PluginManifest, Principal } from '@folio-ledger/spec'
 import type { App } from './app.js'
+import { requireActiveSession } from './session.js'
 import { actor, audit } from './audit.js'
 import { isLocalOnly } from './config.js'
 import type { Config } from './config.js'
@@ -323,10 +324,13 @@ export class FeatureHost {
         active = true
         const events: HookEvent[] = []
         try {
-          const result = await this.storage.transaction((session) => work({
-            data: scopedData(session, feature.namespace),
-            core: this.coreClient(session, principal, events),
-          }))
+          const result = await this.storage.transaction(async (session) => {
+            await requireActiveSession(session, principal)
+            return work({
+              data: scopedData(session, feature.namespace),
+              core: this.coreClient(session, principal, events),
+            })
+          })
           await this.app.emit(events)
           return result
         } finally {

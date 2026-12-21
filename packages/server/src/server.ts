@@ -9,6 +9,7 @@ import { handleAuth, handleRedirect } from './auth-routes.js'
 import { FolioError, report, unauthorized } from './errors.js'
 import { preflight, requireOriginForSession, RequestGuard, securityHeaders } from './guard.js'
 import { fail, matchAuth, matchOperation, matchRedirect, queryOf, readJson, send } from './http.js'
+import { maintenance } from './deletion.js'
 import { createMcpServer } from './mcp.js'
 import { createService, type Service } from './service.js'
 
@@ -105,6 +106,10 @@ export function createHandler(service: Service): RequestListener {
         && (url.search || !/^application\/json(?:;|$)/i.test(request.headers['content-type'] ?? ''))) {
         throw new FolioError(400, 'invalid_request', 'Expected a JSON notification body')
       }
+      if ((authRoute?.name === 'delete_me' || authRoute?.name === 'deletion_challenge') &&
+        (url.search || !/^application\/json(?:;|$)/i.test(request.headers['content-type'] ?? ''))) {
+        throw new FolioError(400, 'invalid_request', 'Expected JSON body')
+      }
       const isPublic = authRoute !== undefined && authOperations[authRoute.name].auth === 'public'
       const principal = isPublic ? undefined : await authenticator.authenticate(request.headers)
       if (principal) {
@@ -163,8 +168,15 @@ export async function start(configFile: string, options: { signals?: boolean } =
   const address = server.address() as AddressInfo
   const host = address.family === 'IPv6' ? '[' + address.address + ']' : address.address
   const url = (config.tls ? 'https' : 'http') + '://' + host + ':' + address.port
+  let running = false
+  const timer = setInterval(async () => {
+    if (running) return
+    running = true
+    try { await maintenance(service) } catch { report('maintenance.failed') } finally { running = false }
+  }, 60000).unref()
   let closing: Promise<void> | undefined
   const close = () => closing ??= new Promise<void>((resolve) => {
+    clearInterval(timer)
     server.close(() => resolve())
     server.closeAllConnections?.()
   }).then(() => storage.close())

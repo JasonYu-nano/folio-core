@@ -164,7 +164,7 @@ export class IdentityService {
     })
   }
 
-  private provider(id: string): LoadedProvider {
+  provider(id: string): LoadedProvider {
     const found = this.providers.get(id)
     if (!found) {
       throw missing('Identity provider')
@@ -238,11 +238,6 @@ export class IdentityService {
           throw unauthorized()
         }
         linkUser = current.userId
-      }
-      for (const row of await session.select(tables.loginStates)) {
-        if (Date.parse(row.expires_at as string) <= now) {
-          await session.delete(tables.loginStates, { id: row.id as string })
-        }
       }
       await session.insert(tables.loginStates, {
         id: state, provider: input.provider, binding: digestOf(binding), mode: linkUser ? 'link' : 'login',
@@ -347,15 +342,14 @@ export class IdentityService {
           id: uuid(), user_id: userId, provider: providerId, subject: profile.subject, created_at: stamp, ...details,
         })
       }
+      if (providerId === 'apple' && profile.sealedGrant) {
+        await session.delete(tables.appleTokens, { id: userId })
+        await session.insert(tables.appleTokens, { id: userId, sealed: profile.sealedGrant })
+      }
       // 系统浏览器和原生客户端不共享 Cookie。回调只携带短效授权码，客户端另行证明持有 verifier。
       if (mobile) {
         const code = hex(32)
         const now = Date.now()
-        for (const old of await session.select(tables.mobileCodes)) {
-          if (Date.parse(old.expires_at as string) <= now) {
-            await session.delete(tables.mobileCodes, { id: old.id as string })
-          }
-        }
         await session.insert(tables.mobileCodes, {
           id: digestOf(code), user_id: userId, provider: providerId,
           login_key: login.key, login_started_at: login.startedAt,

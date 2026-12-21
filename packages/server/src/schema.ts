@@ -21,6 +21,10 @@ export const tables = {
   linkTickets: 'core__link_tickets',
   invites: 'core__invites',
   audit: 'core__audit',
+  appleTokens: 'core__apple_tokens',
+  pendingRevokes: 'core__pending_revokes',
+  deletions: 'core__deletions',
+  challenges: 'core__deletion_challenges',
 } as const
 
 function reference(columns: string[], table: string, cascade = true): Reference {
@@ -102,5 +106,16 @@ export const coreMigrations: Migration[] = [{
       { kind: 'addColumn', table, column: text('login_started_at', true) },
       { kind: 'createIndex', table, index: index('login_key', 'login_started_at') },
     ]),
+  ],
+}, {
+  version: 5,
+  changes: [
+    table(tables.appleTokens, [text('id'), text('sealed')], [], [reference(['id'], tables.users)]),
+    table(tables.pendingRevokes, [text('id'), text('sealed'), text('expires_at'), text('next_at'), integer('attempts')], [index('next_at')]),
+    table(tables.deletions, [text('id'), text('groups_json'), text('created_at')], [index('created_at')]),
+    table(tables.challenges, [text('id'), text('user_id'), text('nonce'), text('revision'), text('expires_at')],
+      [index('expires_at')], [reference(['user_id'], tables.users), reference(['id'], tables.sessions)]),
+    ...[tables.linkTickets, tables.sessions, tables.invites].map((table): SchemaChange =>
+      ({ kind: 'createIndex', table, index: index('expires_at') })),
   ],
 }]

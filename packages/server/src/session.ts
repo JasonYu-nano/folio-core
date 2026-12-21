@@ -13,6 +13,14 @@ const day = 24 * 60 * 60 * 1000
 const touchInterval = 60 * 60 * 1000
 export const digestOf = (value: string) => createHash('sha256').update(value).digest('hex')
 
+// Recheck inside the transaction. A request may have waited while its session was revoked.
+export async function requireActiveSession(db: StorageSession, principal: Principal) {
+  if (principal.method !== 'session') return
+  if (!principal.credentialId || !await selectOne(db, tables.sessions, {
+    id: principal.credentialId, user_id: principal.userId, expires_at: { gt: new Date().toISOString() },
+  })) throw unauthorized()
+}
+
 export async function createSession(
   session: StorageSession, userId: string, provider: string | null, ttlDays: number,
   login?: { key: string; startedAt: string },

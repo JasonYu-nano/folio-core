@@ -308,7 +308,9 @@ test('首次注册采用第三方姓名，修改用户名后组内同步，再�
     const owner = { userId: server.owner.id, method: 'token', credentialId: null }
     const { id: groupId } = await app.call('create_group', { name: '旅行' }, owner)
     const { code } = await app.call('create_invite', { groupId }, owner)
-    await app.call('join_group', { code }, { userId: me1.id, method: 'session', credentialId: null })
+    const member = await server.service.authenticator.authenticate(headers)
+    await app.call('join_group', { code }, member)
+    await assert.rejects(app.call('list_groups', {}, { ...member, credentialId: 'revoked' }), { status: 401 })
     const { items } = await app.call('list_members', { groupId }, owner)
     assert.equal(items.find(member => member.userId === me1.id).name, '阿明 🌿')
     assert.equal(items.find(member => member.userId === server.owner.id).name, server.owner.name)
