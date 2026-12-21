@@ -585,6 +585,10 @@ async function main(argv: string[]): Promise<void> {
 }
 
 main(process.argv.slice(2)).catch((error: unknown) => {
+  if (process.env.NODE_ENV === 'production') {
+    process.stderr.write('{"event":"startup.failed"}\n')
+    process.exit(1)
+  }
   if (error instanceof UsageError) {
     process.stderr.write(error.message + '\n\n' + help)
     process.exit(2)

@@ -10,6 +10,8 @@ import { FolioError, report, unauthorized } from './errors.js'
 import { preflight, requireOriginForSession, RequestGuard, securityHeaders } from './guard.js'
 import { fail, matchAuth, matchOperation, matchRedirect, queryOf, readJson, send } from './http.js'
 import { maintenance } from './deletion.js'
+import { Limits, clientAddress } from './limits.js'
+import { tables } from './schema.js'
 import { createMcpServer } from './mcp.js'
 import { createService, type Service } from './service.js'
 
@@ -37,15 +39,44 @@ async function handleMcp(service: Service, request: IncomingMessage, response: S
 }
 
 export function createHandler(service: Service): RequestListener {
+  const limits = new Limits()
+  const notifications = new Limits(2000)
+  const prod = service.config.production
+  const inflight = { requests: 0, notifications: 0 }
   const guard = new RequestGuard(service.config)
   const { app, authenticator } = service
 
   return async (request: IncomingMessage, response: ServerResponse) => {
     const started = Date.now()
     const method = request.method ?? 'GET'
+    const notify = request.url === '/api/v1/auth/apple/notifications' && method === 'POST'
+    let login = false
+    const pool = notify ? 'notifications' : 'requests'
+    inflight[pool]++
     securityHeaders(response)
     try {
       const url = new URL(request.url ?? '/', 'http://localhost')
+      login = /^\/api\/v1\/auth\/(apple\/(start|callback|finish)|mobile\/exchange)$/.test(url.pathname)
+      const ip = clientAddress(request, prod)
+      if (method === 'GET' && ['/internal/live', '/internal/ready'].includes(url.pathname)
+        && request.socket.remoteAddress === '127.0.0.1' && request.headers.host?.split(':')[0] === '127.0.0.1'
+        && !request.headers['x-folio-client-ip']) {
+        if (url.pathname === '/internal/ready') await service.storage.transaction(db => db.select(tables.users, { limit: 1 }))
+        send(response, 200, { ok: true })
+        return
+      }
+      if (prod) {
+        if (inflight[pool] > (notify ? 12 : 128)) {
+          response.setHeader('retry-after', 2)
+          throw new FolioError(503, 'busy', 'Retry later')
+        }
+        if (notify) notifications.check(response, ip, 120)
+        else limits.check(response, 'ip:' + ip, 1200)
+        if (request.headers.authorization !== undefined) throw unauthorized()
+        if (request.headers.origin !== undefined && request.headers.origin !== service.config.publicUrl) {
+          throw new FolioError(403, 'invalid_origin', 'Expected production origin')
+        }
+      }
       const redirectRoute = matchRedirect(method, url.pathname)
       const callback = redirectRoute?.name === 'finish_login' || redirectRoute?.name === 'finish_login_form'
       const { origin, cross } = guard.check(request, response, { anyOrigin: callback })
@@ -58,7 +89,13 @@ export function createHandler(service: Service): RequestListener {
       }
 
       if (redirectRoute) {
-        await handleRedirect(service, redirectRoute.name, redirectRoute.params, url, request, response)
+        if (prod) {
+          limits.check(response, (callback ? 'callback:' : 'start:') + ip, 20)
+          if (redirectRoute.params.provider !== 'apple' || url.searchParams.has('ticket') ||
+            url.searchParams.get('mode') === 'link') throw new FolioError(404, 'not_found', 'No such route')
+        }
+        await handleRedirect(service, redirectRoute.name, redirectRoute.params, url, request, response,
+          prod ? () => limits.check(response, 'signup:' + ip, 10, 3600) : undefined)
         report('request', { route: redirectRoute.name, status: response.statusCode, durationMs: Date.now() - started })
         return
       }
@@ -75,18 +112,22 @@ export function createHandler(service: Service): RequestListener {
       if (feature || listPlugins) {
         const principal = await authenticator.authenticate(request.headers)
         requireOriginForSession(method, principal.method, origin)
+        if (prod) {
+          limits.user(response, principal.userId, method, feature?.operation.tool ?? 'list_plugins')
+          if (feature?.operation.tool === 'fx__refresh') throw new FolioError(403, 'forbidden', 'Background only')
+        }
         if (listPlugins) {
           send(response, 200, systemOperations.list_plugins.output.parse({ items: service.features.summary() }))
         } else {
           const body = method === 'GET' ? {} : await readJson(request)
           const query = Object.fromEntries(url.searchParams.entries())
-          const input = { ...query, ...feature!.params, ...(typeof body === 'object' && body && !Array.isArray(body) ? body : {}) }
+          const input = { ...query, ...(typeof body === 'object' && body && !Array.isArray(body) ? body : {}), ...feature!.params }
           const output = await service.features.call(feature!.operation, input, principal, { fromQuery: method === 'GET' })
           send(response, method === 'POST' ? 201 : 200, output)
         }
         report('request', {
           route: listPlugins ? 'list_plugins' : feature!.operation.tool, status: response.statusCode,
-          durationMs: Date.now() - started, userId: principal.userId, method: principal.method,
+          durationMs: Date.now() - started, method: principal.method,
         })
         return
       }
@@ -106,6 +147,11 @@ export function createHandler(service: Service): RequestListener {
         && (url.search || !/^application\/json(?:;|$)/i.test(request.headers['content-type'] ?? ''))) {
         throw new FolioError(400, 'invalid_request', 'Expected a JSON notification body')
       }
+      if (prod && authRoute) {
+        if (['create_link_ticket','delete_identity'].includes(authRoute.name)) throw new FolioError(404, 'not_found', 'No such route')
+        if (authRoute.name === 'list_providers') limits.check(response, 'providers:' + ip, 60)
+        if (authRoute.name === 'exchange_mobile_code') limits.check(response, 'exchange:' + ip, 10)
+      }
       if ((authRoute?.name === 'delete_me' || authRoute?.name === 'deletion_challenge') &&
         (url.search || !/^application\/json(?:;|$)/i.test(request.headers['content-type'] ?? ''))) {
         throw new FolioError(400, 'invalid_request', 'Expected JSON body')
@@ -113,13 +159,14 @@ export function createHandler(service: Service): RequestListener {
       const isPublic = authRoute !== undefined && authOperations[authRoute.name].auth === 'public'
       const principal = isPublic ? undefined : await authenticator.authenticate(request.headers)
       if (principal) {
+        if (prod) limits.user(response, principal.userId, method, (authRoute ?? route)!.name)
         requireOriginForSession(method, principal.method, origin)
       }
       const body = await readJson(request)
       if (authRoute?.name === 'provider_notification' && body && typeof body === 'object' && 'provider' in body) {
         throw new FolioError(400, 'invalid_request', 'Notification provider must come from the path')
       }
-      const input = { ...queryOf(url), ...(authRoute ?? route)!.params, ...(typeof body === 'object' && body ? body : {}) }
+      const input = { ...queryOf(url), ...(typeof body === 'object' && body ? body : {}), ...(authRoute ?? route)!.params }
 
       if (authRoute) {
         await handleAuth(service, authRoute.name, input, principal, response)
@@ -129,14 +176,17 @@ export function createHandler(service: Service): RequestListener {
       }
       report('request', {
         route: (authRoute ?? route)!.name, status: response.statusCode, durationMs: Date.now() - started,
-        ...(principal && { userId: principal.userId, method: principal.method }),
+        ...(principal && { method: principal.method }),
       })
     } catch (error) {
       fail(response, error)
       report('request.error', {
+        ...(login ? { route: 'login' } : {}),
         status: response.statusCode,
-        message: error instanceof Error ? error.message : String(error),
+        code: error instanceof FolioError ? error.code : 'internal', durationMs: Date.now() - started,
       })
+    } finally {
+      inflight[pool]--
     }
   }
 }
@@ -157,6 +207,10 @@ export async function start(configFile: string, options: { signals?: boolean } =
     server = config.tls
       ? createHttpsServer({ cert: await readFile(config.tls.certFile), key: await readFile(config.tls.keyFile) }, handler)
       : createHttpServer(handler)
+    server.headersTimeout = 10000
+    server.requestTimeout = 30000
+    server.keepAliveTimeout = 5000
+    server.maxConnections = 256
     await new Promise<void>((resolve, reject) => {
       server.once('error', reject)
       server.listen(config.port, config.host, () => resolve())

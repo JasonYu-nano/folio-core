@@ -370,7 +370,7 @@ export class FeatureHost {
       if (known) {
         throw known
       }
-      report('plugin.error', { plugin: feature.id, operation: definition.name, message: error instanceof Error ? error.message : String(error) })
+      report('plugin.error', { plugin: feature.id, operation: definition.name })
       throw new FolioError(500, 'plugin_failed', 'Plugin ' + feature.id + ' failed')
     }
   }
@@ -391,7 +391,7 @@ export class FeatureHost {
           try {
             await this.storage.transaction(async (session) => handler(event as never, { data: scopedData(session, feature.namespace) }))
           } catch (error) {
-            const message = error instanceof Error ? error.message : String(error)
+            const message = 'Hook failed'
             report('plugin.hook_failed', { plugin: feature.id, hook: event.name, message })
             await this.storage.transaction((session) => audit(session, {
               userId: event.actorId, action: 'ext.' + feature.id + '.hook.' + event.name, target: event.accountId,

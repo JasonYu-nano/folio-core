@@ -115,7 +115,7 @@ export class IdentityService {
     private readonly storage: Storage,
     private readonly providers: Map<string, LoadedProvider>,
     private readonly tokens: TokenStore,
-    private readonly config: Pick<Config, 'publicUrl' | 'allowedOrigins' | 'auth'>,
+    private readonly config: Pick<Config, 'publicUrl' | 'allowedOrigins' | 'auth' | 'production'>,
     private readonly secrets: ReadonlySet<string> = new Set(),
   ) {
     this.publicOrigin = config.publicUrl ?? 'http://localhost'
@@ -255,7 +255,7 @@ export class IdentityService {
     return { location, binding, crossSite: provider.responseMode === 'form_post' }
   }
 
-  async finish(providerId: string, params: Record<string, string>, binding: string | undefined, formOnly: boolean): Promise<FinishResult> {
+  async finish(providerId: string, params: Record<string, string>, binding: string | undefined, formOnly: boolean, beforeRegister?: () => void): Promise<FinishResult> {
     const { provider } = this.provider(providerId)
     if (provider.responseMode === 'native' && !formOnly) {
       throw invalid('Native credentials must be posted in the form body')
@@ -294,9 +294,10 @@ export class IdentityService {
         codeVerifier: row.code_verifier as string, nonce: row.nonce as string,
       })
     } catch (error) {
+      if (this.config.production) report('auth.failure')
       const denied = (error as { code?: unknown }).code === 'access_denied'
       await this.record({ userId: linkUser, action, target: providerId, outcome: denied ? 'denied' : 'failed',
-        detail: this.redact(error instanceof Error ? error.message : String(error)) })
+        detail: this.config.production ? 'provider_error' : this.redact(error instanceof Error ? error.message : String(error)) })
       return { location: this.withError(location, denied ? 'access_denied' : 'provider_error') }
     }
     if (typeof profile?.subject !== 'string' || !profile.subject || profile.subject.length > 255) {
@@ -326,6 +327,7 @@ export class IdentityService {
         userId = identity.user_id as string
         if (name) await fillDefaultName(session, userId, providerId, name)
       } else if (this.config.auth.registration === 'open') {
+        beforeRegister?.()
         userId = (await registerUser(session, name ?? unnamedUser)).id
         await audit(session, { userId, action: 'auth.register', target: providerId, outcome: 'ok' })
       } else {

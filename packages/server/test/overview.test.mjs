@@ -491,6 +491,21 @@ test('delete only after fresh matching Apple proof and unchanged group impact, r
   } finally { await ctx.close() }
 })
 
+test('request counters are bounded, reject with retry-after and reset on expiry', async () => {
+  const { Limits, clientAddress } = await import('../dist/limits.js')
+  const response = { setHeader: (name, value) => { response[name] = value } }
+  const limits = new Limits(1)
+  limits.check(response,'a',1,60,100)
+  assert.throws(() => limits.check(response,'a',1,60,1100),{status:429})
+  assert.equal(response['retry-after'],59)
+  assert.throws(() => limits.check(response,'b',1,60,1100),{status:429})
+  limits.check(response,'b',1,60,60200)
+  const req = {headers:{'x-folio-client-ip':'203.0.113.1'},socket:{remoteAddress:'127.0.0.1'}}
+  assert.equal(clientAddress(req,true),'203.0.113.1')
+  req.socket.remoteAddress = '192.0.2.1'
+  assert.equal(clientAddress(req,true),'192.0.2.1')
+})
+
 test('普通成员注销保留公共账本，删除事务失败完整回滚', async () => {
   const ctx = await setup()
   const { eraseRecords } = await import('../dist/deletion.js')

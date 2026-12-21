@@ -62,13 +62,14 @@ export function fail(response: ServerResponse, error: unknown, cookies: string[]
 }
 
 async function readBody(request: IncomingMessage): Promise<Buffer> {
+  const max = new URL(request.url ?? '/', 'http://localhost').pathname.startsWith('/api/v1/auth/') ? 32768 : 1_000_000
   const chunks: Buffer[] = []
   let length = 0
   for await (const chunk of request) {
     const buffer = chunk as Buffer
     length += buffer.length
-    if (length > 1_000_000) {
-      throw invalid('Request body is too large')
+    if (length > max) {
+      throw new FolioError(413, 'body_too_large', 'Request body is too large')
     }
     chunks.push(buffer)
   }

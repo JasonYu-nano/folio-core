@@ -187,7 +187,7 @@ test('钩子失败不影响已提交的写入，记失败审计', async () => {
     const rows = await server.service.storage.transaction((session) => session.select('core__audit'))
     const failure = rows.find((row) => row.action === 'ext.notes.hook.valuation.written')
     assert.equal(failure.outcome, 'failed')
-    assert.equal(failure.detail, 'hook exploded')
+    assert.equal(failure.detail, 'Hook failed')
     assert.equal(failure.target, accountId)
   } finally {
     await server.close()

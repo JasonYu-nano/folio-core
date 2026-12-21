@@ -25,6 +25,8 @@ export async function createSession(
   session: StorageSession, userId: string, provider: string | null, ttlDays: number,
   login?: { key: string; startedAt: string },
 ): Promise<{ id: string; secret: string; expiresAt: string; maxAge: number }> {
+  const old = await session.select(tables.sessions, { where: { user_id: userId }, orderBy: [{ column: 'last_used_at', descending: true }] })
+  for (const row of old.slice(9)) await session.delete(tables.sessions, { id: row.id as string })
   const secret = 'folio_s_' + randomBytes(32).toString('base64url')
   const now = new Date()
   const expiresAt = new Date(now.getTime() + ttlDays * day).toISOString()

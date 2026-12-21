@@ -14,6 +14,7 @@ const feature = z.strictObject({
 const origin = z.url({ protocol: /^https?$/ }).refine((value) => new URL(value).origin === value, 'Must be an origin without a path')
 
 const schema = z.strictObject({
+  production: z.boolean().default(false),
   host: z.string().min(1).default('127.0.0.1'),
   port: z.number().int().min(0).max(65535).default(7480),
   // 对外访问地址；拼 OAuth 回调地址、判断 Cookie 是否带 Secure 都靠它
@@ -77,6 +78,28 @@ export async function readConfig(filename: string): Promise<Config> {
 function parseConfig(text: string, absolute: string): Config {
   const directory = dirname(absolute)
   const config = schema.parse(parse(text) ?? {})
+  if (config.production || config.publicUrl === 'https://thefolio.cn') {
+    const apple = config.auth.providers.apple
+    const enabled = Object.entries(config.auth.providers).filter(([, entry]) => entry.enabled)
+    const grants = apple?.config.revocation as { teamId?: string; keyId?: { file?: string }; privateKey?: { file?: string }; tokenKey?: { file?: string } } | undefined
+    const credential = (name: string) => '/run/credentials/folio-prod.service/' + name
+    const encryption = config.storage.encryption as { enabled?: boolean; keyFile?: string } | undefined
+    if (!config.production || config.publicUrl !== 'https://thefolio.cn' || config.host !== '127.0.0.1' ||
+      config.port !== 7480 || config.mcp.enabled || config.allowedOrigins.length || config.allowedHosts.length ||
+      config.auth.mobileCallback !== 'cn.thefolio.app://auth/callback' || config.auth.registration !== 'open' ||
+      config.auth.sessionTtlDays > 30 || enabled.length !== 1 || !apple?.enabled ||
+      apple.config.nativeBundleId !== 'cn.thefolio.app' || grants?.teamId !== '75W4TJYVAM' || grants?.privateKey?.file !== credential('apple.p8') ||
+      grants?.tokenKey?.file !== credential('token.key') || grants?.keyId?.file !== credential('apple-id') ||
+      apple.package !== '../official_plugins/folio-auth-apple' || config.storage.plugin !== '../official_plugins/folio-storage-sqlite' ||
+      !encryption?.enabled || encryption.keyFile !== '/run/credentials/folio-prod.service/db.key' ||
+      config.storage.path !== '/var/lib/folio-prod/folio.db' || config.auth.tokensFile !== '/var/lib/folio-prod/tokens.json' ||
+      config.attachments.path !== '/var/lib/folio-prod/attachments' ||
+      !['allocation', 'budget', 'dca', 'fire', 'fx'].every(id => config.plugins[id]?.enabled) ||
+      Object.entries(config.plugins).some(([id, entry]) => entry.enabled &&
+        (!['allocation', 'budget', 'dca', 'fire', 'fx'].includes(id) || entry.package !== '../official_plugins/folio-plugin-' + id))) {
+      throw new Error('Unsafe production configuration')
+    }
+  }
   if (config.mcp.path === '/api' || config.mcp.path.startsWith('/api/')) {
     throw new Error('MCP must be mounted outside /api')
   }

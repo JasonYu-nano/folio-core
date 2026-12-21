@@ -15,10 +15,13 @@ const stateMaxAge = 10 * 60
 
 export async function handleRedirect(
   service: Service, name: AuthRedirect, params: Record<string, string>, url: URL,
-  request: IncomingMessage, response: ServerResponse,
+  request: IncomingMessage, response: ServerResponse, beforeRegister?: () => void,
 ): Promise<void> {
   const { cookies, identity, authenticator } = service
   const query = Object.fromEntries(url.searchParams.entries())
+  if (service.config.production && name !== 'start_login' && (name !== 'finish_login_form' || url.search)) {
+    throw invalid('Expected a native callback')
+  }
   if (name === 'start_login') {
     const parsed = parseInput(authRedirects.start_login.input, { ...query, ...params })
     const current = await authenticator.optionalSession(request.headers)
@@ -34,7 +37,7 @@ export async function handleRedirect(
   const { provider, ...rest } = parsed
   const clear = cookie(cookies, cookies.oauth, '', 0)
   const formOnly = name === 'finish_login_form' && !url.search
-  const finished = await identity.finish(provider, rest as Record<string, string>, readCookie(request.headers.cookie, cookies.oauth), formOnly)
+  const finished = await identity.finish(provider, rest as Record<string, string>, readCookie(request.headers.cookie, cookies.oauth), formOnly, beforeRegister)
     .catch((error: unknown) => {
       response.setHeader('set-cookie', [clear])
       throw error

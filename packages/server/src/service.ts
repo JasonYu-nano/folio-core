@@ -26,16 +26,16 @@ export async function createService(configFile: string) {
   const config = await readConfig(configFile)
   const tokens = new TokenStore(config.auth.tokensFile)
   await tokens.validate()
+  const loaded = await loadProviders(config)
+  if (config.production && !loaded.providers.get('apple')?.provider.revokeGrant) throw new Error('Apple revocation is required')
   const storage = await openStorage(config)
   const cookies = cookieNames(Boolean(config.tls) || config.publicUrl?.startsWith('https:') === true)
   const app = createApp(storage)
-  let loaded
   let features
   try {
     // 核心迁移必须在任何业务读写之前完成；功能插件的迁移排在它后面
     await storage.transaction((session) => session.migrate('core', coreMigrations))
     await storage.transaction((session) => ensureOwner(session, config.owner))
-    loaded = await loadProviders(config)
     for (const { id, provider } of loaded.providers.values()) {
       // 跨站 POST 回调需要 SameSite=None 的绑定 Cookie，而浏览器只接受带 Secure 的 None；没有 HTTPS 就一定登不上
       if (provider.responseMode === 'form_post' && !cookies.secure) {
