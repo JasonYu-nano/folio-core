@@ -7,7 +7,7 @@ import {
 } from './accounts.js'
 import { createAsset, deleteAsset, listAssets, loadAsset, updateAsset } from './assets.js'
 import {
-  createGroup, createInvite, deleteGrant, dissolveGroup, getGroup, joinGroup, leaveGroup, listGrants,
+  createGroup, createInvite, listInvites, revokeInvite, deleteGrant, dissolveGroup, getGroup, joinGroup, leaveGroup, listGrants,
   listGroups, listMembers, previewGroupInvite, putGrant, removeMember, transferAdmin,
 } from './groups.js'
 import { getOverview, searchAssets } from './overview.js'
@@ -31,7 +31,7 @@ export function parseInput<S extends z.ZodType>(schema: S, input: unknown): z.ou
 }
 
 const targetOf = (input: Input, result?: unknown): string | null =>
-  input.assetId ?? input.accountId ?? input.groupId ?? input.grantId
+  input.inviteId ?? input.assetId ?? input.accountId ?? input.groupId ?? input.grantId
   ?? (result as { id?: string } | undefined)?.id ?? null
 
 const accountActions: Partial<Record<Operation, 'created' | 'updated' | 'archived' | 'unarchived' | 'deleted' | 'restored'>> = {
@@ -180,6 +180,10 @@ async function dispatch(session: Session, operation: Operation, input: Input, pr
       return getGroup(session, principal, input.groupId)
     case 'list_members':
       return { items: await listMembers(session, principal, input.groupId) }
+    case 'list_invites':
+      return { items: await listInvites(session, principal, input.groupId) }
+    case 'revoke_invite':
+      return revokeInvite(session, principal, input.groupId, input.inviteId)
     case 'create_invite':
       return createInvite(session, principal, input.groupId, input.expiresInDays)
     case 'join_group':

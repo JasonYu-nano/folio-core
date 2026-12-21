@@ -311,7 +311,7 @@ async function group(file: string, args: string[]): Promise<void> {
     } else if (action === 'invite' && groupId) {
       // 以群组管理员身份签发；--user 缺省为第一个用户
       const principal: Principal = { userId: await resolveUser(service, values.user), ...cli }
-      const expiresInDays = days(values.days, 7, 30, '--days')
+      const expiresInDays = days(values.days, 1, 1, '--days')
       print(await service.app.call('create_invite', { groupId, expiresInDays }, principal))
     } else {
       usage()

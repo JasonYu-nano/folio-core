@@ -230,9 +230,9 @@ test('邀请码：管理员才能发，一次性，过期作废，码不进审�
   const ctx = await setup()
   try {
     const group = await ctx.call('create_group', { name: '家庭' })
-    const invite = await ctx.call('create_invite', { groupId: group.id, expiresInDays: 3 })
+    const invite = await ctx.call('create_invite', { groupId: group.id, expiresInDays: 1 })
     assert.match(invite.code, /^[A-HJ-NP-Z2-9]{16}$/)
-    assert.ok(Date.parse(invite.expiresAt) - Date.now() <= 3 * 86_400_000)
+    assert.ok(Date.parse(invite.expiresAt) - Date.now() <= 86_400_000)
 
     const joined = await ctx.call('join_group', { code: invite.code }, ctx.spouse)
     assert.deepEqual([joined.id, joined.role], [group.id, 'member'])
@@ -402,5 +402,25 @@ test('组间隔离：公共账户不能跨组共享，私有历史只向指定�
     await assert.rejects(call('get_value', mine, spouse), { code: 'forbidden' })
     await assert.rejects(call('get_value', shared, spouse), { code: 'forbidden' })
     assert.equal((await call('get_value', mine, third)).amountMinor, '100')
+  } finally { await ctx.close() }
+})
+
+test('five invitations per family, sanitized list, concurrent issuance, admin-only revocation and transfer', async () => {
+  const ctx = await setup()
+  try {
+    const { id: groupId } = await ctx.family()
+    const outcomes = await Promise.allSettled(Array.from({length: 6}, () => ctx.call('create_invite', { groupId })))
+    assert.equal(outcomes.filter(r => r.status === 'fulfilled').length, 5)
+    assert.equal(outcomes.find(r => r.status === 'rejected').reason.code, 'invite_limit')
+    const { items } = await ctx.call('list_invites', { groupId })
+    assert.equal(items.length, 5)
+    assert.ok(items.every(i => !i.code && !i.digest && Date.parse(i.expiresAt) - Date.parse(i.createdAt) === 86400000))
+    const first = outcomes.find(r => r.status === 'fulfilled').value
+    const input = { groupId, inviteId: first.id }
+    await assert.rejects(ctx.call('revoke_invite', input, ctx.spouse), /does not grant/)
+    await ctx.call('revoke_invite', input)
+    await assert.rejects(ctx.call('preview_group_invite', { code: first.code }), /invalid, used/)
+    await ctx.call('transfer_admin', { groupId, userId: ctx.spouse.userId })
+    assert.deepEqual((await ctx.call('list_invites', { groupId }, ctx.spouse)).items, [])
   } finally { await ctx.close() }
 })

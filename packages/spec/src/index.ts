@@ -113,7 +113,7 @@ export const grantRecord = z.strictObject({
 })
 // 邀请码只在创建时返回一次，库里只存摘要
 export const inviteCode = z.string().regex(/^[A-HJ-NP-Z2-9]{16}$/)
-export const inviteRecord = z.strictObject({ code: inviteCode, groupId: id, expiresAt: timestamp })
+export const inviteRecord = z.strictObject({ id, code: inviteCode, groupId: id, expiresAt: timestamp })
 
 // 总览里的单条资金。valued：有不晚于 through 的估值；unvalued：没有；restricted：只有 balance:read 却要看过去的值
 export const overviewAssetRecord = z.strictObject({
@@ -197,8 +197,12 @@ export const operations = {
   get_group: operation('GET', '/groups/{groupId}', 'balance:read', z.strictObject(group), groupRecord),
   list_members: operation('GET', '/groups/{groupId}/members', 'balance:read', z.strictObject(group), list(memberRecord)),
   // 不提供按用户 id 直接拉人：那需要一个用户目录，多用户部署下会泄露谁注册了。本机管理员可用 folio group add-member
+  list_invites: operation('GET', '/groups/{groupId}/invites', 'manage', z.strictObject(group),
+    list(z.strictObject({ id, createdAt: timestamp, expiresAt: timestamp }))),
+  revoke_invite: operation('DELETE', '/groups/{groupId}/invites/{inviteId}', 'manage',
+    z.strictObject({ ...group, inviteId: id }), resultId),
   create_invite: operation('POST', '/groups/{groupId}/invites', 'manage',
-    z.strictObject({ ...group, expiresInDays: z.number().int().min(1).max(30).default(7) }), inviteRecord),
+    z.strictObject({ ...group, expiresInDays: z.literal(1).default(1) }), inviteRecord),
   join_group: operation('POST', '/groups/join', 'balance:read', z.strictObject({ code: inviteCode }), groupRecord),
   preview_group_invite: operation('POST', '/groups/invites/preview', 'balance:read',
     z.strictObject({ code: inviteCode }), z.strictObject({ name: label })),
@@ -244,6 +248,8 @@ export const descriptions: Record<Operation, string> = {
   create_group: 'Create a group and its public account. The caller becomes administrator.',
   get_group: 'Get one group the caller belongs to.',
   list_members: 'List the members of a group.',
+  list_invites: 'List active invitations without their codes. Admins only.',
+  revoke_invite: 'Revoke an unused invitation. Admins only.',
   create_invite: 'Create a single-use, 16-character code for joining this group. Admins only. The code is shown only once.',
   join_group: 'Join a group with a one-time code. Members see each other’s current assets and balances. Private history requires owner opt-in. The public account defaults to valuation write access including history.',
   preview_group_invite: 'Verify a group invite and show its name without joining or sharing any assets.',

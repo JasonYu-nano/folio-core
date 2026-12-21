@@ -118,21 +118,42 @@ const day = 24 * 60 * 60 * 1000
 // 32 个字符，每位 5 比特，避开 0/O 和 1/I。
 const alphabet = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789'
 
+export async function listInvites(session: StorageSession, principal: Principal, groupId: string) {
+  await requireAdmin(session, groupId, principal.userId)
+  await getGroup(session, principal, groupId)
+  const rows = await session.select(tables.invites, {
+    where: { group_id: groupId, used_at: null, expires_at: { gt: new Date().toISOString() } },
+    orderBy: [{ column: 'created_at', descending: true }],
+  })
+  return rows.map(row => ({ id: row.id as string, createdAt: row.created_at as string, expiresAt: row.expires_at as string }))
+}
+
+export async function revokeInvite(session: StorageSession, principal: Principal, groupId: string, id: string) {
+  await requireAdmin(session, groupId, principal.userId)
+  await getGroup(session, principal, groupId)
+  if (!await session.delete(tables.invites, { id, group_id: groupId, used_at: null })) throw missing('Invitation')
+  return { id }
+}
+
 export async function createInvite(
   session: StorageSession, principal: Principal, groupId: string, expiresInDays: number,
-): Promise<{ code: string; groupId: string; expiresAt: string }> {
+): Promise<{ id: string; code: string; groupId: string; expiresAt: string }> {
   await requireAdmin(session, groupId, principal.userId)
   if (!await selectOne(session, tables.groups, { id: groupId, deleted_at: null })) {
     throw missing('Group')
   }
+  if ((await listInvites(session, principal, groupId)).length >= 5) {
+    throw new FolioError(409, 'invite_limit', 'At most five active invitations are allowed')
+  }
+  const id = uuid()
   const code = Array.from(randomBytes(16), byte => alphabet[byte & 31]).join('')
   const now = Date.now()
   const expiresAt = new Date(now + expiresInDays * day).toISOString()
   await session.insert(tables.invites, {
-    id: uuid(), group_id: groupId, digest: digestOf(code), created_by: principal.userId,
+    id, group_id: groupId, digest: digestOf(code), created_by: principal.userId,
     created_at: new Date(now).toISOString(), expires_at: expiresAt, used_at: null, used_by: null,
   })
-  return { code, groupId, expiresAt }
+  return { id, code, groupId, expiresAt }
 }
 
 // 一次性：用过、过期、群组已解散都作废；查不到和用过返回同一个错误，不让人试探码是否存在过
@@ -209,6 +230,7 @@ export async function transferAdmin(
   if (!target || !user) {
     throw missing('Member')
   }
+  await session.delete(tables.invites, { group_id: groupId, used_at: null })
   await session.update(tables.members, { group_id: groupId, user_id: principal.userId }, { role: 'member' })
   await session.update(tables.members, { group_id: groupId, user_id: userId }, { role: 'admin' })
   return { groupId, userId, name: user.name as string, role: 'admin' }
@@ -220,6 +242,7 @@ export async function dissolveGroup(
 ): Promise<void> {
   await requireAdmin(session, groupId, principal.userId)
   const stamp = new Date().toISOString()
+  await session.delete(tables.invites, { group_id: groupId })
   await session.update(tables.groups, { id: groupId }, { deleted_at: stamp })
   const owned = await session.select(tables.accounts, { where: { owner_type: 'group', owner_id: groupId, deleted_at: null } })
   for (const account of owned) {
