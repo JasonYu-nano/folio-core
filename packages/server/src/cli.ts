@@ -459,10 +459,14 @@ async function configCheck(file: string): Promise<void> {
   if (graph) {
     problems.push('plugins: ' + graph)
   }
-  try {
-    await new (await import('./auth.js')).TokenStore(config.auth.tokensFile).validate()
-  } catch (error) {
-    problems.push('auth.tokensFile: ' + (error instanceof Error ? error.message : String(error)))
+  // The production build user cannot read the service's private state directory.
+  // Deployment and runtime preflight both require the static token file to be absent.
+  if (!config.production) {
+    try {
+      await new (await import('./auth.js')).TokenStore(config.auth.tokensFile).validate()
+    } catch (error) {
+      problems.push('auth.tokensFile: ' + (error instanceof Error ? error.message : String(error)))
+    }
   }
   if (problems.length) {
     process.stderr.write(problems.map((problem) => '✗ ' + problem).join('\n') + '\n')
