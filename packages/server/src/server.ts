@@ -17,6 +17,14 @@ import { mcpPrincipal } from './mcp-tokens.js'
 import { createMcpServer } from './mcp.js'
 import { createService, type Service } from './service.js'
 
+// Only fixed labels and HTTP outcomes. OAuth URLs and forms contain credentials.
+const oauthRoutes = new Map([
+  ['/oauth/authorize', 'mcp.authorize'],
+  ['/oauth/apple/callback', 'mcp.apple'],
+  ['/oauth/decision', 'mcp.decision'],
+  ['/oauth/token', 'mcp.token'],
+])
+
 // 无状态 Streamable HTTP：每个请求单独鉴权、单独建一个绑定该主体的 MCP 服务，不在进程里留会话
 async function handleMcp(service: Service, request: IncomingMessage, response: ServerResponse,
   limits: Limits, oauth?: McpOAuth): Promise<void> {
@@ -59,11 +67,13 @@ export function createHandler(service: Service): RequestListener {
     const method = request.method ?? 'GET'
     const notify = request.url === '/api/v1/auth/apple/notifications' && method === 'POST'
     let login = false
+    let oauthRoute: string | undefined
     const pool = notify ? 'notifications' : 'requests'
     inflight[pool]++
     securityHeaders(response)
     try {
       const url = new URL(request.url ?? '/', 'http://localhost')
+      if (oauth) oauthRoute = oauthRoutes.get(url.pathname)
       login = /^\/api\/v1\/auth\/(apple\/(start|callback|finish)|mobile\/exchange)$/.test(url.pathname)
       const ip = clientAddress(request, prod || !!oauth)
       if (method === 'GET' && ['/internal/live', '/internal/ready'].includes(url.pathname)
@@ -93,7 +103,10 @@ export function createHandler(service: Service): RequestListener {
       const redirectRoute = matchRedirect(method, url.pathname)
       const callback = redirectRoute?.name === 'finish_login' || redirectRoute?.name === 'finish_login_form'
       const { origin, cross } = guard.check(request, response, { anyOrigin: callback || applePost })
-      if (oauth && await oauth.handle(request, response, url, ip)) return
+      if (oauth && await oauth.handle(request, response, url, ip)) {
+        if (oauthRoute) report('request', { route: oauthRoute, status: response.statusCode, durationMs: Date.now() - started })
+        return
+      }
       if (method === 'OPTIONS') {
         if (!cross) {
           throw new FolioError(403, 'invalid_origin', 'Preflight requires an allowed cross-origin Origin')
@@ -196,7 +209,7 @@ export function createHandler(service: Service): RequestListener {
     } catch (error) {
       fail(response, error)
       report('request.error', {
-        ...(login ? { route: 'login' } : {}),
+        ...(login ? { route: 'login' } : oauthRoute ? { route: oauthRoute } : {}),
         status: response.statusCode,
         code: error instanceof FolioError ? error.code : 'internal', durationMs: Date.now() - started,
       })

@@ -143,12 +143,18 @@ export class McpOAuth {
     redirect(response, location, [cookie(this.service.cookies, this.cookieName, binding, 300, this.service.cookies.secure ? 'None' : 'Lax')])
   }
 
-  private finish(response: ServerResponse, flow: Flow, code?: string) {
+  private finish(response: ServerResponse, flow: Flow, code?: string, browserReturn = false) {
     const url = new URL(flow.redirect)
     url.searchParams.set('state', flow.state)
     if (code) url.searchParams.set('code', code)
     else url.searchParams.set('error', 'access_denied')
-    redirect(response, url.href, [cookie(this.service.cookies, this.cookieName, '', 0)], 303)
+    const clear = [cookie(this.service.cookies, this.cookieName, '', 0)]
+    // Only a bound approval for an exact cloud callback can opt into a
+    // same-origin response. Never take a destination from the decision body.
+    if (browserReturn && code && grokCallbacks.has(flow.redirect)) {
+      return send(response, 200, { redirect: url.href }, clear)
+    }
+    redirect(response, url.href, clear, 303)
   }
 
   private async apple(request: IncomingMessage, response: ServerResponse, form: Record<string, string>) {
@@ -242,7 +248,7 @@ export class McpOAuth {
             }
             const granted = form.access === 'edit' ? editScopes : readScope
             const code = this.put({ kind: 'code', flow: { ...item.flow, granted } })
-            this.finish(response, item.flow, code)
+            this.finish(response, item.flow, code, request.headers['x-folio-return'] === 'navigation')
           }
         } else if (path === '/oauth/token') await this.token(response, form)
         else if (path === '/oauth/revoke' && form.client_id && form.token) {

@@ -6,12 +6,70 @@ function escape(value: string) {
   return value.replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('>', '&gt;')
 }
 
+// Commit the decision on this origin. A normal top-level navigation can then
+// follow the client's redirects without making them form submission targets.
+const cloudSubmit = `(() => {
+let pending = false
+let next
+let retryAt = 0
+const form = document.querySelector('form')
+form.addEventListener('submit', async event => {
+  if (pending) return event.preventDefault()
+  if (event.submitter?.value !== 'allow' || !window.fetch) {
+    pending = true
+    return
+  }
+  const body = new URLSearchParams(new FormData(form))
+  const access = body.get('access')
+  // A different permission choice must never resume the original approval.
+  // An expired or changed submission takes the normal expired-ticket path.
+  if (next && (next.access !== access || Date.now() >= next.expires)) return
+  event.preventDefault()
+  if (next) {
+    if (Date.now() >= retryAt) {
+      retryAt = Date.now() + 1500
+      location.replace(next.href)
+    }
+    return
+  }
+  pending = true
+  try {
+    const expires = Date.now() + 60000
+    body.set('decision', 'allow')
+    const result = await fetch('/oauth/decision', {
+      method: 'POST', body, mode: 'same-origin', redirect: 'error', referrerPolicy: 'same-origin',
+      signal: window.AbortSignal?.timeout?.(15000),
+      headers: { 'X-Folio-Return': 'navigation' }
+    })
+    if (!result.ok) {
+      if (result.status === 400 && result.headers.get('content-type')?.startsWith('text/html')) {
+        const failure = new DOMParser().parseFromString(await result.text(), 'text/html')
+        document.title = failure.title
+        document.querySelector('main').replaceWith(failure.querySelector('main'))
+      }
+      return
+    }
+    const url = new URL((await result.json()).redirect)
+    if (url.origin + url.pathname !== form.dataset.callback) return
+    next = { href: url.href, expires, access }
+    retryAt = Date.now() + 1500
+    location.replace(next.href)
+  } catch {
+    // Let the user retry a dropped request. Never replay the POST automatically.
+  } finally {
+    pending = false
+  }
+})
+})()
+`
+
 function page(response: ServerResponse, production: boolean, status: number, title: string, content: string, destination = '') {
   // A second submit cancels a slow navigation, after the single-use ticket has
   // already been consumed. Keep the original navigation and submitter value.
   const nonce = destination ? randomBytes(18).toString('base64') : ''
   const scriptPolicy = nonce ? "script-src 'nonce-" + nonce + "'; " : ''
-  const once = nonce ? `<script nonce="${nonce}">
+  const cloud = destination.startsWith('https://')
+  const once = cloud ? `<script nonce="${nonce}">${cloudSubmit}</script>` : nonce ? `<script nonce="${nonce}">
 let submitted = false
 document.querySelector('form').addEventListener('submit', event => {
   if (submitted) event.preventDefault()
@@ -20,7 +78,8 @@ document.querySelector('form').addEventListener('submit', event => {
 </script>` : ''
   response.writeHead(status, {
     'content-type': 'text/html; charset=utf-8',
-    'content-security-policy': "default-src 'none'; style-src 'unsafe-inline'; frame-ancestors 'none'; base-uri 'none'; " + scriptPolicy + "form-action 'self' " + destination,
+    'content-security-policy': "default-src 'none'; style-src 'unsafe-inline'; frame-ancestors 'none'; base-uri 'none'; " +
+      scriptPolicy + (cloud ? "connect-src 'self'; " : '') + "form-action 'self' " + destination,
     'x-frame-options': 'DENY', 'x-robots-tag': 'noindex',
   })
   // Both the gateway and the server default to no-referrer. For this form only,
@@ -70,7 +129,7 @@ export function consent(response: ServerResponse, production: boolean, user: str
 <p>当前账号为 <bdi>${escape(user)}</bdi></p>
 <section><small>应用自报名称，未经验证</small><bdi>${escape(name)}</bdi>
 <small>授权结果将返回本机地址</small><code>${escape(redirectUri)}</code></section>
-<form method="post" action="/oauth/decision" autocomplete="off">
+<form method="post" action="/oauth/decision" autocomplete="off" data-callback="${escape(redirectUri).replaceAll('"', '&quot;')}">
 <input type="hidden" name="ticket" value="${ticket}">
 ${choices}
 <small>请确认这是你刚刚在本机发起的连接。若链接来自他人，请取消。</small>

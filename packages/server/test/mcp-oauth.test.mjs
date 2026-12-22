@@ -412,3 +412,39 @@ test('production MCP allows only scoped OAuth, isolates REST and protects the Ap
     assert.equal((await f.call(pair.access_token)).status,401)
   }
 })
+
+test('production Grok approval returns only the bound callback to the same browser for navigation', async t => {
+  const f = await fixture(t,scope,cloud,[cloud,local],true)
+  const headers = {'x-folio-return':'navigation',origin:f.base}
+  for (const access of ['read','edit']) {
+    const {apple,cookie} = await f.begin()
+    const page = await apple()
+    assert.match(page.headers.get('content-security-policy'), /connect-src 'self';/)
+    const html = await page.text()
+    assert.doesNotMatch(html,/正式版|测试版/)
+    const ticket = /name="ticket" value="([^"]+)"/.exec(html)[1]
+    const data = {ticket,decision:'allow',access,redirect_uri:local}
+    const decide = extra => f.post('/oauth/decision', data, {...headers,cookie,...extra})
+    assert.equal((await decide({origin:'https://example.org'})).status,403)
+    assert.equal((await decide({cookie:'wrong'})).status,400)
+    const result = await decide()
+    assert.equal(result.status,200)
+    assert.equal(result.headers.get('cache-control'),'no-store')
+    assert.equal(result.headers.get('referrer-policy'),'no-referrer')
+    assert.match(result.headers.get('set-cookie'),/Max-Age=0/i)
+    assert.equal(result.headers.get('location'),null)
+    const next = new URL((await result.json()).redirect)
+    assert.equal(next.origin+next.pathname,cloud)
+    assert.equal(next.searchParams.get('state'),'test')
+    assert.equal((await decide()).status,400)
+    const code = next.searchParams.get('code')
+    const pair = await (await f.exchange(code)).json()
+    assert.equal(pair.scope,access==='edit' ? edit : scope)
+    assert.equal((await f.exchange(code)).status,400)
+  }
+  const {apple,cookie} = await f.begin()
+  const ticket = /name="ticket" value="([^"]+)"/.exec(await (await apple()).text())[1]
+  const cancelled = await f.post('/oauth/decision',{ticket,decision:'deny'}, {...headers,cookie})
+  assert.equal(cancelled.status,303)
+  assert.equal(new URL(cancelled.headers.get('location')).searchParams.get('error'),'access_denied')
+})
