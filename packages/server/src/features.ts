@@ -8,6 +8,7 @@ import type {
 import { operations } from '@folio-ledger/spec'
 import type { CoreClient, Operation, PluginManifest, Principal } from '@folio-ledger/spec'
 import type { App } from './app.js'
+import { mayWrite } from './mcp-permissions.js'
 import { requireActiveSession } from './session.js'
 import { actor, audit } from './audit.js'
 import { isLocalOnly } from './config.js'
@@ -313,8 +314,8 @@ export class FeatureHost {
       throw invalid(explain(operation.validateInput))
     }
     try {
-      if (writes && principal.readOnly) {
-        throw forbidden('This token is read-only')
+      if (writes && !mayWrite(principal, operation.tool)) {
+        throw forbidden(principal.readOnly ? 'This token is read-only' : 'This action is outside the granted permissions')
       }
       let active = false
       const transaction = async <T>(work: (tx: PluginTransaction) => Promise<T>): Promise<T> => {

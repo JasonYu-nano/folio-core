@@ -37,9 +37,11 @@ const schema = z.strictObject({
     .default(() => ({ plugin: '@folio-ledger/storage-sqlite' })),
   plugins: z.record(pluginId, feature).default({}),
   mcp: z.strictObject({
+    oauth: z.boolean().default(false),
+    grokBot: z.boolean().default(false),
     enabled: z.boolean().default(true),
     path: z.string().regex(/^\/[a-zA-Z0-9_-]+(?:\/[a-zA-Z0-9_-]+)*$/).default('/mcp'),
-  }).default(() => ({ enabled: true, path: '/mcp' })),
+  }).default(() => ({ oauth: false, grokBot: false, enabled: true, path: '/mcp' })),
   tls: z.strictObject({ certFile: z.string().min(1), keyFile: z.string().min(1) }).optional(),
   allowedOrigins: z.array(origin).default([]),
   allowedHosts: z.array(z.string().min(1)).default([]),
@@ -99,6 +101,16 @@ function parseConfig(text: string, absolute: string): Config {
         (!['allocation', 'budget', 'dca', 'fire', 'fx'].includes(id) || entry.package !== '../official_plugins/folio-plugin-' + id))) {
       throw new Error('Unsafe production configuration')
     }
+  }
+  if (config.mcp.grokBot && (!config.mcp.oauth || config.production)) {
+    throw new Error('Grok Bot requires non-production MCP OAuth')
+  }
+  if (config.mcp.oauth && (!config.mcp.enabled || config.mcp.path !== '/mcp' ||
+      !config.publicUrl || (!config.publicUrl.startsWith('https://') && !isLoopback(config.publicUrl, true)))) {
+    throw new Error('MCP OAuth requires /mcp and an HTTPS publicUrl or loopback origin')
+  }
+  if (config.publicUrl === 'https://staging.thefolio.cn' && config.mcp.enabled && !config.mcp.oauth) {
+    throw new Error('Staging MCP requires restricted OAuth mode')
   }
   if (config.mcp.path === '/api' || config.mcp.path.startsWith('/api/')) {
     throw new Error('MCP must be mounted outside /api')

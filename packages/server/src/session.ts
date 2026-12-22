@@ -3,6 +3,7 @@ import type { IncomingHttpHeaders } from 'node:http'
 import type { Storage, StorageSession } from '@folio-ledger/plugin-sdk'
 import type { Principal } from '@folio-ledger/spec'
 import type { TokenStore } from './auth.js'
+import { editScopes } from './mcp-permissions.js'
 import { unauthorized } from './errors.js'
 import { readCookie, type CookieNames } from './http.js'
 import { tables } from './schema.js'
@@ -18,6 +19,10 @@ export async function requireActiveSession(db: StorageSession, principal: Princi
   if (principal.method !== 'session') return
   if (!principal.credentialId || !await selectOne(db, tables.sessions, {
     id: principal.credentialId, user_id: principal.userId, expires_at: { gt: new Date().toISOString() },
+  })) throw unauthorized()
+  if (principal.mcpGrantId && !await selectOne(db, tables.mcpGrants, {
+    id: principal.mcpGrantId, session_id: principal.credentialId, access_until: { gt: new Date().toISOString() },
+    ...(!principal.readOnly && { scope: editScopes }),
   })) throw unauthorized()
 }
 

@@ -12,6 +12,7 @@ import {
 } from './groups.js'
 import { getOverview, searchAssets } from './overview.js'
 import { deleteValuation, getValue, listValuations, putValuation, writeValuations } from './valuations.js'
+import { mayWrite } from './mcp-permissions.js'
 import { requireActiveSession } from './session.js'
 import { actor, audit } from './audit.js'
 import { FolioError, forbidden, invalid } from './errors.js'
@@ -76,8 +77,8 @@ export function createApp(storage: Storage) {
     }
     const parsed = parseInput(definition.input, input) as Input
     const writes = definition.method !== 'GET'
-    if (writes && principal.readOnly) {
-      throw forbidden('This token is read-only')
+    if (writes && !mayWrite(principal, operation)) {
+      throw forbidden(principal.readOnly ? 'This token is read-only' : 'This action is outside the granted permissions')
     }
     await requireActiveSession(session, principal)
     const value = await dispatch(session, operation, parsed, principal)

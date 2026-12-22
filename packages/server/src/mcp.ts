@@ -7,6 +7,7 @@ import { descriptions, operations } from '@folio-ledger/spec'
 import type { Operation, Principal } from '@folio-ledger/spec'
 import type { createApp } from './app.js'
 import type { FeatureHost } from './features.js'
+import { mayWrite } from './mcp-permissions.js'
 import { FolioError, report } from './errors.js'
 
 const version = (createRequire(import.meta.url)('../package.json') as { version: string }).version
@@ -79,7 +80,7 @@ export function createMcpServer(app: App, principal: Principal, features?: Featu
   const server = new Server({ name: 'folio', version }, { capabilities: { tools: {} }, instructions })
 
   // 只读 Token 根本看不到写工具，免得 Agent 反复试探
-  const visible = [...tools, ...featureTools(features)].filter((tool) => !(principal.readOnly && tool.writes))
+  const visible = [...tools, ...featureTools(features)].filter((tool) => !tool.writes || mayWrite(principal, tool.name))
     .map(({ writes: _writes, ...tool }) => tool)
 
   server.setRequestHandler(ListToolsRequestSchema, () => ({ tools: visible }))

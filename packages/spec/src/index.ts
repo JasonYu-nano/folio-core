@@ -20,6 +20,8 @@ export interface Principal {
   readonly credentialId: string | null
   // 只读 Token：只能调用 GET 操作，交给 Agent 时用它把改账的口子关上
   readonly readOnly?: boolean
+  // Delegated MCP calls have a distinct grant in addition to the Apple session.
+  readonly mcpGrantId?: string
 }
 
 export const pluginId = z.string().regex(/^[a-z][a-z0-9]*(?:-[a-z0-9]+)*$/).max(40)

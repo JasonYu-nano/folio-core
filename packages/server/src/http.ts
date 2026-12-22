@@ -62,7 +62,8 @@ export function fail(response: ServerResponse, error: unknown, cookies: string[]
 }
 
 async function readBody(request: IncomingMessage): Promise<Buffer> {
-  const max = new URL(request.url ?? '/', 'http://localhost').pathname.startsWith('/api/v1/auth/') ? 32768 : 1_000_000
+  const path = new URL(request.url ?? '/', 'http://localhost').pathname
+  const max = /^\/(?:api\/v1\/(?:auth|mcp)|oauth)\//.test(path) ? 32768 : 1_000_000
   const chunks: Buffer[] = []
   let length = 0
   for await (const chunk of request) {
@@ -88,7 +89,7 @@ export async function readJson(request: IncomingMessage): Promise<unknown> {
   }
 }
 
-export async function readForm(request: IncomingMessage): Promise<Record<string, string>> {
+export async function readForm(request: IncomingMessage, strict = false): Promise<Record<string, string>> {
   const body = await readBody(request)
   if (!body.length) {
     return {}
@@ -96,7 +97,9 @@ export async function readForm(request: IncomingMessage): Promise<Record<string,
   if (!/^application\/x-www-form-urlencoded\b/i.test(request.headers['content-type'] ?? '')) {
     throw invalid('Callback body must be application/x-www-form-urlencoded')
   }
-  return Object.fromEntries(new URLSearchParams(body.toString('utf8')))
+  const params = new URLSearchParams(body.toString('utf8'))
+  if (strict && new Set(params.keys()).size !== params.size) throw invalid('Duplicate parameters')
+  return Object.fromEntries(params)
 }
 
 export function queryOf(url: URL): Record<string, unknown> {

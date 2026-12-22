@@ -15,7 +15,7 @@ import { selectOne, uuid } from './store.js'
 import { registerUser } from './users.js'
 
 const stateTtl = 10 * 60 * 1000
-const loginKey = (provider: string, subject: string) => digestOf(JSON.stringify([provider, subject]))
+export const loginKey = (provider: string, subject: string) => digestOf(JSON.stringify([provider, subject]))
 const invalidState = () => new FolioError(400, 'invalid_state', 'Login state is missing, expired or belongs to another browser')
 const unnamedUser = '用户'
 

@@ -25,6 +25,9 @@ export const tables = {
   pendingRevokes: 'core__pending_revokes',
   deletions: 'core__deletions',
   challenges: 'core__deletion_challenges',
+  mcpClients: 'core__mcp_clients',
+  mcpGrants: 'core__mcp_grants',
+  mcpSpent: 'core__mcp_spent',
 } as const
 
 function reference(columns: string[], table: string, cascade = true): Reference {
@@ -118,4 +121,20 @@ export const coreMigrations: Migration[] = [{
     ...[tables.linkTickets, tables.sessions, tables.invites].map((table): SchemaChange =>
       ({ kind: 'createIndex', table, index: index('expires_at') })),
   ],
+}, {
+  version: 6,
+  changes: [
+    table(tables.mcpClients, [text('id'), text('name'), text('redirects'), text('expires_at')], [index('expires_at')]),
+    // The approving Apple session owns the grant. Logout or deletion cascades to every token.
+    table(tables.mcpGrants, [text('id'), text('client_id'), text('session_id'), text('identity_id'), text('resource'),
+      text('access_digest'), text('refresh_digest'), text('access_until'), text('expires_at')],
+      [unique('access_digest'), unique('refresh_digest'), index('session_id'), index('client_id'), index('expires_at')],
+      [reference(['session_id'], tables.sessions), reference(['client_id'], tables.mcpClients), reference(['identity_id'], tables.identities)]),
+    table(tables.mcpSpent, [text('id'), text('grant_id')], [index('grant_id')], [reference(['grant_id'], tables.mcpGrants)]),
+  ],
+}, {
+  version: 7,
+  changes: [tables.mcpClients, tables.mcpGrants].map((table): SchemaChange => ({
+    kind: 'addColumn', table, column: { name: 'scope', type: 'text', default: 'folio.read' },
+  })),
 }]

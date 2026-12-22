@@ -169,6 +169,8 @@ export interface IdentityProfile {
   avatarUrl?: string
 }
 export interface IdentityProvider {
+  // Browser authentication for delegated MCP access. Never substitutes for native app login.
+  webLogin?: Pick<IdentityProvider, 'authorizationUrl' | 'exchange'>
   verifyDeletion?(token: string, nonce: string): Promise<string>
   exchangeGrant?(code: string, subject: string, nonce: string): Promise<string>
   revokeGrant?(sealed: string): Promise<void>

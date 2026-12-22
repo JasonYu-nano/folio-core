@@ -12,21 +12,28 @@ import { fail, matchAuth, matchOperation, matchRedirect, queryOf, readJson, send
 import { maintenance } from './deletion.js'
 import { Limits, clientAddress } from './limits.js'
 import { tables } from './schema.js'
+import { McpOAuth } from './mcp-oauth.js'
+import { mcpPrincipal } from './mcp-tokens.js'
 import { createMcpServer } from './mcp.js'
 import { createService, type Service } from './service.js'
 
 // 无状态 Streamable HTTP：每个请求单独鉴权、单独建一个绑定该主体的 MCP 服务，不在进程里留会话
-async function handleMcp(service: Service, request: IncomingMessage, response: ServerResponse): Promise<void> {
+async function handleMcp(service: Service, request: IncomingMessage, response: ServerResponse,
+  limits: Limits, oauth?: McpOAuth): Promise<void> {
+  if (!request.headers.authorization) {
+    response.setHeader('www-authenticate', oauth?.authenticate ?? 'Bearer')
+    throw unauthorized()
+  }
+  const principal = await (oauth ? mcpPrincipal(service, request.headers.authorization)
+    : service.authenticator.authenticate(request.headers)).catch(error => {
+      if (error instanceof FolioError && error.status === 401) response.setHeader('www-authenticate', oauth?.authenticate ?? 'Bearer')
+      throw error
+    })
+  if (oauth) limits.check(response, 'mcp-user:' + principal.userId, 180)
   if (request.method !== 'POST') {
     response.setHeader('allow', 'POST')
     throw new FolioError(405, 'method_not_allowed', 'MCP is served statelessly; only POST is supported')
   }
-  // 只认 Bearer Token：Cookie 会被浏览器自动带上，让网页能替用户调写工具
-  if (request.headers.authorization === undefined) {
-    response.setHeader('www-authenticate', 'Bearer')
-    throw unauthorized()
-  }
-  const principal = await service.authenticator.authenticate(request.headers)
   const body = await readJson(request)
   const server = createMcpServer(service.app, principal, service.features)
   const transport = new StreamableHTTPServerTransport({ sessionIdGenerator: undefined, enableJsonResponse: true })
@@ -42,6 +49,7 @@ export function createHandler(service: Service): RequestListener {
   const limits = new Limits()
   const notifications = new Limits(2000)
   const prod = service.config.production
+  const oauth = !prod && service.config.mcp.enabled && service.config.mcp.oauth ? new McpOAuth(service) : undefined
   const inflight = { requests: 0, notifications: 0 }
   const guard = new RequestGuard(service.config)
   const { app, authenticator } = service
@@ -57,7 +65,7 @@ export function createHandler(service: Service): RequestListener {
     try {
       const url = new URL(request.url ?? '/', 'http://localhost')
       login = /^\/api\/v1\/auth\/(apple\/(start|callback|finish)|mobile\/exchange)$/.test(url.pathname)
-      const ip = clientAddress(request, prod)
+      const ip = clientAddress(request, prod || !!oauth)
       if (method === 'GET' && ['/internal/live', '/internal/ready'].includes(url.pathname)
         && request.socket.remoteAddress === '127.0.0.1' && request.headers.host?.split(':')[0] === '127.0.0.1'
         && !request.headers['x-folio-client-ip']) {
@@ -77,9 +85,12 @@ export function createHandler(service: Service): RequestListener {
           throw new FolioError(403, 'invalid_origin', 'Expected production origin')
         }
       }
+      if (oauth && request.headers.authorization && url.pathname !== '/mcp') throw unauthorized()
       const redirectRoute = matchRedirect(method, url.pathname)
       const callback = redirectRoute?.name === 'finish_login' || redirectRoute?.name === 'finish_login_form'
-      const { origin, cross } = guard.check(request, response, { anyOrigin: callback })
+      const applePost = !!oauth && url.pathname === '/oauth/apple/callback' && method === 'POST'
+      const { origin, cross } = guard.check(request, response, { anyOrigin: callback || applePost })
+      if (oauth && await oauth.handle(request, response, url, ip)) return
       if (method === 'OPTIONS') {
         if (!cross) {
           throw new FolioError(403, 'invalid_origin', 'Preflight requires an allowed cross-origin Origin')
@@ -101,7 +112,8 @@ export function createHandler(service: Service): RequestListener {
       }
 
       if (service.config.mcp.enabled && url.pathname === service.config.mcp.path) {
-        await handleMcp(service, request, response)
+        if (oauth) limits.check(response, 'mcp-ip:' + ip, 360)
+        await handleMcp(service, request, response, limits, oauth)
         report('request', { route: 'mcp', status: response.statusCode, durationMs: Date.now() - started })
         return
       }

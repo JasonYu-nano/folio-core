@@ -28,6 +28,9 @@ export async function createService(configFile: string) {
   await tokens.validate()
   const loaded = await loadProviders(config)
   if (config.production && !loaded.providers.get('apple')?.provider.revokeGrant) throw new Error('Apple revocation is required')
+  if (config.mcp.oauth && !loaded.providers.get('apple')?.provider.webLogin) {
+    throw new Error('MCP OAuth requires Apple web sign-in')
+  }
   const storage = await openStorage(config)
   const cookies = cookieNames(Boolean(config.tls) || config.publicUrl?.startsWith('https:') === true)
   const app = createApp(storage)

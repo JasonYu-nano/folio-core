@@ -152,7 +152,7 @@ export async function maintenance(service: Service) {
       const rows = await db.select(table, { where: { [column]: { lte: new Date(now - age).toISOString() } }, limit: 500 })
       if (rows.length) await db.delete(table, { id: { in: rows.map(r => String(r.id)) } })
     }
-    for (const table of [t.loginStates, t.linkTickets, t.mobileCodes, t.challenges, t.sessions, t.invites]) {
+    for (const table of [t.loginStates, t.linkTickets, t.mobileCodes, t.challenges, t.sessions, t.invites, t.mcpGrants, t.mcpClients]) {
       await prune(table, 'expires_at', 0)
     }
     await prune(t.revocations, 'revoked_at', day)
