@@ -49,7 +49,7 @@ export function createHandler(service: Service): RequestListener {
   const limits = new Limits()
   const notifications = new Limits(2000)
   const prod = service.config.production
-  const oauth = !prod && service.config.mcp.enabled && service.config.mcp.oauth ? new McpOAuth(service) : undefined
+  const oauth = service.config.mcp.enabled && service.config.mcp.oauth ? new McpOAuth(service) : undefined
   const inflight = { requests: 0, notifications: 0 }
   const guard = new RequestGuard(service.config)
   const { app, authenticator } = service
@@ -73,6 +73,7 @@ export function createHandler(service: Service): RequestListener {
         send(response, 200, { ok: true })
         return
       }
+      const applePost = !!oauth && url.pathname === '/oauth/apple/callback' && method === 'POST'
       if (prod) {
         if (inflight[pool] > (notify ? 12 : 128)) {
           response.setHeader('retry-after', 2)
@@ -80,15 +81,17 @@ export function createHandler(service: Service): RequestListener {
         }
         if (notify) notifications.check(response, ip, 120)
         else limits.check(response, 'ip:' + ip, 1200)
-        if (request.headers.authorization !== undefined) throw unauthorized()
-        if (request.headers.origin !== undefined && request.headers.origin !== service.config.publicUrl) {
+        const origin = request.headers.origin
+        if (origin !== undefined && origin !== service.config.publicUrl &&
+            !(applePost && (origin === 'https://appleid.apple.com' || origin === 'null'))) {
           throw new FolioError(403, 'invalid_origin', 'Expected production origin')
         }
       }
-      if (oauth && request.headers.authorization && url.pathname !== '/mcp') throw unauthorized()
+      if ((prod || oauth) && request.headers.authorization !== undefined && !(oauth && url.pathname === '/mcp')) {
+        throw unauthorized()
+      }
       const redirectRoute = matchRedirect(method, url.pathname)
       const callback = redirectRoute?.name === 'finish_login' || redirectRoute?.name === 'finish_login_form'
-      const applePost = !!oauth && url.pathname === '/oauth/apple/callback' && method === 'POST'
       const { origin, cross } = guard.check(request, response, { anyOrigin: callback || applePost })
       if (oauth && await oauth.handle(request, response, url, ip)) return
       if (method === 'OPTIONS') {

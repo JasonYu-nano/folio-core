@@ -63,7 +63,6 @@ type Approved = Flow & { login: AppleLogin }
 type Pending = { kind: 'apple'; flow: Flow } | { kind: 'decision'; flow: Approved }
   | { kind: 'code'; flow: Approved & { granted: McpScopes } }
 const bad = (response: ServerResponse, error = 'invalid_request') => send(response, 400, { error })
-const expired = (response: ServerResponse) => loginFailure(response, '本次授权已失效，请回到应用重新连接。')
 
 export class McpOAuth {
   // Per-process, single-use browser transactions. Restarts discard incomplete logins.
@@ -154,13 +153,13 @@ export class McpOAuth {
 
   private async apple(request: IncomingMessage, response: ServerResponse, form: Record<string, string>) {
     const item = this.take(form.state ?? '', 'apple', request)
-    if (!item) return expired(response)
+    if (!item) return loginFailure(response, this.service.config.production, '本次授权已失效，请回到应用重新连接。')
     const { flow } = item
     if (form.error || !form.code) return this.finish(response, flow)
     const web = this.service.identity.provider('apple').provider.webLogin!
     const profile = await web.exchange({ redirectUri: this.origin + callback, params: { code: form.code },
       nonce: flow.nonce, codeVerifier: '' }).catch(() => undefined)
-    if (!profile?.subject) return loginFailure(response, 'Apple 登录未完成，请回到应用重新连接。')
+    if (!profile?.subject) return loginFailure(response, this.service.config.production, 'Apple 登录未完成，请回到应用重新连接。')
     // Match only a verified subject, never an email, name or caller-supplied account ID.
     const found = await this.service.storage.transaction(async db => {
       const identity = await selectOne(db, t.identities, { provider: 'apple', subject: profile.subject })
@@ -170,9 +169,10 @@ export class McpOAuth {
       const user = owner && await selectOne(db, t.users, { id: owner.userId })
       if (user) return { login, user: String(user.name) }
     })
-    if (!found) return loginFailure(response, '请先用同一个 Apple 账户登录有数测试版，再回来连接。')
+    if (!found) return loginFailure(response, this.service.config.production,
+      this.service.config.production ? '请先用同一个 Apple 账户登录有数，再回来连接。' : '请先用同一个 Apple 账户登录有数测试版，再回来连接。')
     const ticket = this.put({ kind: 'decision', flow: { ...flow, login: found.login } })
-    consent(response, found.user, flow.name, flow.redirect, ticket, flow.canChooseEdit)
+    consent(response, this.service.config.production, found.user, flow.name, flow.redirect, ticket, flow.canChooseEdit)
   }
 
   private async token(response: ServerResponse, form: Record<string, string>) {
@@ -233,7 +233,7 @@ export class McpOAuth {
         else if (path === '/oauth/decision') {
           if (request.headers.origin !== base) { send(response, 403, { error: 'access_denied' }); return true }
           const item = this.take(form.ticket ?? '', 'decision', request)
-          if (item?.kind !== 'decision') expired(response)
+          if (item?.kind !== 'decision') loginFailure(response, this.service.config.production, '本次授权已失效，请回到应用重新连接。')
           else if (form.decision !== 'allow') this.finish(response, item.flow)
           else {
             if (form.access === 'edit' && !item.flow.canChooseEdit) {

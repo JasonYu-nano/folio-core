@@ -6,7 +6,7 @@ function escape(value: string) {
   return value.replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('>', '&gt;')
 }
 
-function page(response: ServerResponse, status: number, title: string, content: string, destination = '') {
+function page(response: ServerResponse, production: boolean, status: number, title: string, content: string, destination = '') {
   // A second submit cancels a slow navigation, after the single-use ticket has
   // already been consumed. Keep the original navigation and submitter value.
   const nonce = destination ? randomBytes(18).toString('base64') : ''
@@ -39,11 +39,11 @@ label:has(:checked){border-color:#146250;background:#f1faf6}input[type=radio]{ma
 label:has(:focus-visible){outline:2px solid #146250;outline-offset:3px}label small{margin-top:3px}
 button{cursor:pointer;flex:1;font:inherit;font-weight:600;border:0;border-radius:12px;padding:12px;color:inherit}
 button:last-child{flex:2;background:#146250;color:white}code{font-size:14px}
-</style><main><strong>有数 · 测试版</strong><h1>${title}</h1>${content}</main>${once}</html>`)
+</style><main><strong>${production ? '有数' : '有数 · 测试版'}</strong><h1>${title}</h1>${content}</main>${once}</html>`)
 }
 
-export function loginFailure(response: ServerResponse, message: string) {
-  page(response, 400, '未能连接有数', '<p>' + escape(message) + '</p>')
+export function loginFailure(response: ServerResponse, production: boolean, message: string) {
+  page(response, production, 400, '未能连接有数', '<p>' + escape(message) + '</p>')
 }
 
 // Chromium checks form-action on each redirect. Cursor canonicalizes www with
@@ -58,7 +58,7 @@ function formDestinations(redirectUri: string) {
   return redirectUri + ' ' + canonical + app
 }
 
-export function consent(response: ServerResponse, user: string, name: string, redirectUri: string, ticket: string, canRequestEdit: boolean) {
+export function consent(response: ServerResponse, production: boolean, user: string, name: string, redirectUri: string, ticket: string, canRequestEdit: boolean) {
   const choices = canRequestEdit ? `<fieldset><legend>访问权限 · 有效期 ${mcpGrantDays} 天</legend>
 <label><input type="radio" name="access" value="read" checked>
 <span>只读<small>可查看你有权访问的个人和家庭账本、资产、历史估值、预算和计划。</small></span></label>
@@ -66,7 +66,7 @@ export function consent(response: ServerResponse, user: string, name: string, re
 <span>读取并编辑<small>还可按你的权限新增或修改账户、资产、估值、预算、收支和计划。已有计划和同日估值可能被覆盖。</small></span></label>
 <small>两种权限都不允许删除记录、管理家庭成员或更改共享权限。</small></fieldset>`
     : `<p>允许后，应用可在 ${mcpGrantDays} 天内读取你有权查看的个人及家庭账本、资产、历史记录和预算等数据，无法修改或删除数据。</p>`
-  page(response, 200, canRequestEdit ? '允许此应用访问你的账本？' : '允许此应用读取你的账本？', `
+  page(response, production, 200, canRequestEdit ? '允许此应用访问你的账本？' : '允许此应用读取你的账本？', `
 <p>当前账号为 <bdi>${escape(user)}</bdi></p>
 <section><small>应用自报名称，未经验证</small><bdi>${escape(name)}</bdi>
 <small>授权结果将返回本机地址</small><code>${escape(redirectUri)}</code></section>

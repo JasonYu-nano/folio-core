@@ -36,6 +36,7 @@ export async function serveStdio(configFile: string): Promise<void> {
   const token = tokenFromEnv()
   const service = await createService(configFile)
   try {
+    if (service.config.production) throw new Error('Production MCP requires HTTP OAuth')
     if (!service.config.mcp.enabled) {
       throw new Error('MCP is disabled in ' + service.config.filename + ' (mcp.enabled: false)')
     }

@@ -87,7 +87,8 @@ function parseConfig(text: string, absolute: string): Config {
     const credential = (name: string) => '/run/credentials/folio-prod.service/' + name
     const encryption = config.storage.encryption as { enabled?: boolean; keyFile?: string } | undefined
     if (!config.production || config.publicUrl !== 'https://thefolio.cn' || config.host !== '127.0.0.1' ||
-      config.port !== 7480 || config.mcp.enabled || config.allowedOrigins.length || config.allowedHosts.length ||
+      config.port !== 7480 || config.allowedOrigins.length || config.allowedHosts.length ||
+      (config.mcp.enabled && (!config.mcp.oauth || apple?.config.webClientId !== 'cn.thefolio.app.mcp')) ||
       config.auth.mobileCallback !== 'cn.thefolio.app://auth/callback' || config.auth.registration !== 'open' ||
       config.auth.sessionTtlDays > 30 || enabled.length !== 1 || !apple?.enabled ||
       apple.config.nativeBundleId !== 'cn.thefolio.app' || grants?.teamId !== '75W4TJYVAM' || grants?.privateKey?.file !== credential('apple.p8') ||
@@ -102,8 +103,8 @@ function parseConfig(text: string, absolute: string): Config {
       throw new Error('Unsafe production configuration')
     }
   }
-  if (config.mcp.grokBot && (!config.mcp.oauth || config.production)) {
-    throw new Error('Grok Bot requires non-production MCP OAuth')
+  if (config.mcp.grokBot && !config.mcp.oauth) {
+    throw new Error('Grok Bot requires MCP OAuth')
   }
   if (config.mcp.oauth && (!config.mcp.enabled || config.mcp.path !== '/mcp' ||
       !config.publicUrl || (!config.publicUrl.startsWith('https://') && !isLoopback(config.publicUrl, true)))) {

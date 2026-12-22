@@ -18,7 +18,7 @@ const challenge = createHash('sha256').update(verifier).digest('base64url')
 
 const edit = 'folio.read folio.edit'
 
-async function fixture(t, requested=scope, redirect_uri=desktop, redirects=[redirect_uri]) {
+async function fixture(t, requested=scope, redirect_uri=desktop, redirects=[redirect_uri], production=false) {
   const dir = mkdtempSync(join(tmpdir(),'folio-mcp-'))
   const key = generateKeyPairSync('ec',{namedCurve:'P-256'}).privateKey
   writeFileSync(join(dir,'apple.p8'),key.export({type:'pkcs8',format:'pem'}))
@@ -64,6 +64,7 @@ mcp:
     rmSync(dir,{recursive:true,force:true})
   })
   service = await createService(file)
+  service.config.production = production
   server.on('request', createHandler(service))
   const user = await service.users.create('<User>')
   const tx = work => service.storage.transaction(work)
@@ -104,6 +105,7 @@ mcp:
     assert.equal(response.headers.get('referrer-policy'),'no-referrer')
     assert.match(html,/<meta name="referrer" content="same-origin">/)
     assert.match(html,/30 天/)
+    assert.ok(html.includes(production ? '<strong>有数</strong>' : '<strong>有数 · 测试版</strong>'))
     assert.match(html,/&lt;User&gt;/)
     assert.match(html,/&lt;Codex&gt;/)
     assert.ok(html.includes(redirect_uri))
@@ -380,4 +382,33 @@ test('MCP grants expire 30 days after issuance, independent of registration, rea
   t.mock.timers.setTime(start+59*day)
   assert.equal((await f.call(final.access_token)).status,401)
   assert.equal((await f.refresh(final.refresh_token)).status,400)
+})
+
+test('production MCP allows only scoped OAuth, isolates REST and protects the Apple form callback', async t => {
+  const f = await fixture(t,edit,desktop,[desktop],true)
+  const {token} = await f.service.tokens.create({userId:f.user.id,name:'local',readOnly:true,expiresAt:null})
+  assert.equal((await f.call(token)).status,401)
+  assert.equal((await fetch(f.resource)).status,401)
+  const invalid = await f.post('/oauth/apple/callback',{}, {origin:'https://example.org'})
+  assert.equal(invalid.status,403)
+  const missing = await (await f.begin()).apple(undefined,'unlinked')
+  assert.equal(missing.status,400)
+  const info = await missing.text()
+  assert.match(info,/登录有数，再回来连接/)
+  assert.doesNotMatch(info,/正式版|测试版/)
+  for (const access of ['read','edit']) {
+    const result = await f.exchange(await f.approve('allow',access))
+    assert.equal(result.status,200)
+    const pair = await result.json()
+    assert.equal(pair.scope,access === 'read' ? scope : edit)
+    assert.equal((await f.call(pair.access_token,'/api/v1/overview')).status,401)
+    const client = new Client({name:'prod-test',version:'1'})
+    await client.connect(new StreamableHTTPClientTransport(new URL(f.resource),{requestInit:{headers:{authorization:'Bearer '+pair.access_token}}}))
+    const tools = await client.listTools()
+    assert.equal(tools.tools.some(tool=>tool.name==='create_account'),access === 'edit')
+    assert.ok(!tools.tools.some(tool=>tool.name.startsWith('delete_')))
+    await client.close()
+    assert.equal((await f.post('/oauth/revoke',{token:pair.refresh_token,client_id:f.client_id})).status,200)
+    assert.equal((await f.call(pair.access_token)).status,401)
+  }
 })

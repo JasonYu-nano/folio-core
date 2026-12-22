@@ -87,7 +87,7 @@ export async function revoke(db: StorageSession, clientId: string, token: string
 export async function mcpPrincipal(service: Service, authorization?: string): Promise<Principal> {
   const raw = /^Bearer (mcp_a_[A-Za-z0-9_-]{43})$/i.exec(authorization ?? '')?.[1]
   if (!raw) {
-    if (!authorization) throw unauthorized()
+    if (service.config.production || !authorization) throw unauthorized()
     const principal = await service.authenticator.authenticate({ authorization })
     if (!principal.readOnly) throw unauthorized()
     return principal
